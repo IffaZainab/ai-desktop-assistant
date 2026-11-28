@@ -12,11 +12,12 @@ from core import tools as file_tools
 from difflib import SequenceMatcher
 import inspect
 from pathlib import Path
+from core import database
 
 MODEL = "qwen2.5:1.5b-instruct"
 
-# old conversation history(forgotten when program stops)
-HISTORY = []
+# old conversation history
+HISTORY = database.load_recent_messages(8)   # chat memory survives restarts
 MAX_HISTORY = 8
 
 ROUTER_PROMPT = """You are the brain of a Windows desktop assistant. Pick exactly ONE tool for the user's request.
@@ -148,6 +149,8 @@ If the user asks you to do something on the computer that you cannot do, say you
 def _remember(user_text: str, reply: str):
     HISTORY.append({"role": "user", "content": user_text})
     HISTORY.append({"role": "assistant", "content": reply[:300]})
+    database.save_message("user", user_text)
+    database.save_message("assistant", reply[:300])
     del HISTORY[:-MAX_HISTORY]
 
 
