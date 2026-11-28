@@ -10,8 +10,9 @@ import difflib
 import urllib.request
 import urllib.parse
 from datetime import datetime
-
 import psutil
+import threading
+from core import database
 
 # ---------- SYSTEM INFO ----------
 
@@ -130,8 +131,7 @@ def open_app(app_name: str, browser: str = "") -> str:
         # Not an installed app, so treat the name as a website instead
         return open_website(app_name, browser)
     try:
-        subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app['id']}"])
-        _remember_opened(app["name"])        
+        subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{app['id']}"])      
         return f"Opened {app['name']}."
     except Exception as e:
         return f"Could not open {app['name']}: {e}"
@@ -169,8 +169,7 @@ def open_website(url: str, browser: str = "") -> str:
         if command:
             subprocess.Popen(f'start "" {command} "{full_url}"', shell=True)
         else:
-            webbrowser.open(full_url)
-        _remember_opened(url)            
+            webbrowser.open(full_url)         
         return f"Opened {url}."
     except Exception as e:
         return f"Could not open website: {e}"
@@ -256,8 +255,7 @@ def open_settings(page: str) -> str:
         key = find_settings_page(key)
     if key is None:
         return f"I don't know a settings page called '{page}'."
-    os.startfile(SETTINGS_PAGES[key])
-    _remember_opened("settings")    
+    os.startfile(SETTINGS_PAGES[key]) 
     return f"Opened {key} settings."
 
 
@@ -309,7 +307,6 @@ def _walk_search(roots, words, kind, matches, max_results, deadline, skip_paths=
                     if len(matches) >= max_results:
                         return
 
-
 def _find_items(query: str, kind: str = "file", folder: str = "",
                 max_results: int = 30, max_seconds: int = 25) -> list:
     """kind = 'file' ya 'folder'."""
@@ -317,21 +314,31 @@ def _find_items(query: str, kind: str = "file", folder: str = "",
     matches = []
     deadline = time.time() + max_seconds
 
-    
     if folder:
         _walk_search([Path.home() / folder], words, kind, matches, max_results, deadline)
         return matches
 
-  
+    # Stage 1: Search quick folders first
     _walk_search(QUICK_FOLDERS, words, kind, matches, max_results, deadline)
     if matches:
         return matches
 
-    
+    # Stage 2: Search SQLite index
+    if database.is_index_ready():
+        return database.search_index(words, kind == "folder", max_results)
+
+    # Fallback: Slow search across all drives
     already_scanned = {str(p).lower() for p in QUICK_FOLDERS}
     _walk_search(_get_drives(), words, kind, matches, max_results, deadline, already_scanned)
     return matches
 
+def start_file_index():
+    """Builds the file index in a background thread if it is missing or older than a day."""
+    if database.is_index_ready() and database.index_age_hours() < 24:
+        return
+    threading.Thread(
+        target=database.build_index, args=(_get_drives(), SKIP_DIRS), daemon=True
+    ).start()
 
 def _format_results(matches: list) -> str:
     return "\n".join(f"{i}. {path}" for i, path in enumerate(matches, start=1))
@@ -356,8 +363,7 @@ def _open(query: str, kind: str) -> str:
     if not matches:
         return f"Could not find any {kind} matching '{query}'."
     if len(matches) == 1:
-        os.startfile(matches[0])
-        _remember_opened(Path(matches[0]).stem)        
+        os.startfile(matches[0])      
         return f"Opened: {matches[0]}"
     LAST_RESULTS = matches
     return (
@@ -395,7 +401,6 @@ def open_result(number) -> str:
         return f"Please choose a number between 1 and {len(LAST_RESULTS)}."
     path = LAST_RESULTS[index]
     os.startfile(path)
-    _remember_opened(Path(path).stem)    
     return f"Opened: {path}"
 
 # ---------- WEATHER & TIME ----------
