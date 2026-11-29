@@ -1,17 +1,22 @@
-"""Animated pastel orb that shows what the assistant is doing."""
+"""Animated pastel orb. Click it to start or stop listening."""
 import math
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
+
 
 class OrbWidget(QWidget):
     """States: idle, listening, thinking, speaking."""
 
-    def __init__(self, parent=None):
+    clicked = Signal()
+
+    def __init__(self, size: int = 160, parent=None):
         super().__init__(parent)
-        self.setFixedSize(190, 190)
+        self.setFixedSize(size, size)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Click to speak, click again to stop")
         self.state = "idle"
         self._start = time.time()
         self._timer = QTimer(self)
@@ -20,6 +25,10 @@ class OrbWidget(QWidget):
 
     def set_state(self, state: str):
         self.state = state
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit()
 
     def paintEvent(self, event):
         t = time.time() - self._start
@@ -80,7 +89,7 @@ class OrbWidget(QWidget):
             arc_radius = radius * 1.28
             rect = QRectF(center.x() - arc_radius, center.y() - arc_radius,
                           arc_radius * 2, arc_radius * 2)
-            painter.setPen(QPen(QColor(180, 156, 240), 4, Qt.SolidLine, Qt.RoundCap))
+            painter.setPen(QPen(QColor(205, 185, 247), 4, Qt.SolidLine, Qt.RoundCap))
             painter.setBrush(Qt.NoBrush)
             start = int(-t * 220 * 16)       # Qt measures angles in 1/16 of a degree
             painter.drawArc(rect, start, 100 * 16)
