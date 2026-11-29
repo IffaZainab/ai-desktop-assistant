@@ -91,6 +91,7 @@ class TranscribeWorker(QThread):
             text = ""
         self.done.emit(text)
 
+
 class ChatView(QScrollArea):
     """Scrolling list of chat bubbles."""
 
@@ -131,7 +132,8 @@ class ChatView(QScrollArea):
 
     def _scroll_to_end(self):
         bar = self.verticalScrollBar()
-        bar.setValue(bar.maximum()) 
+        bar.setValue(bar.maximum())
+
 
 class MainWindow(QWidget):
     def __init__(self):
@@ -198,7 +200,7 @@ class MainWindow(QWidget):
             button.clicked.connect(lambda checked=False, i=index: self.show_page(i))
             col.addWidget(button)
         col.addStretch()
-        return bar  
+        return bar
 
     def _build_assistant_page(self) -> QWidget:
         page = QWidget()
@@ -301,7 +303,7 @@ class MainWindow(QWidget):
         bar.setTextVisible(False)
         layout.addWidget(label)
         layout.addWidget(bar)
-        return label, bar   
+        return label, bar
 
     def _build_history_page(self) -> QWidget:
         page = card_frame()
@@ -358,8 +360,7 @@ class MainWindow(QWidget):
         col.addWidget(self.settings_note)
         col.addStretch()
         col.addWidget(make_label("Local AI: Qwen2.5 1.5B (Ollama)   |   Voice: faster-whisper   |   Everything runs offline", "muted"))
-        return page                  
-
+        return page
 
     # ---------- small helpers ----------
 
@@ -531,4 +532,4 @@ class MainWindow(QWidget):
             args=(file_tools._get_drives(), file_tools.SKIP_DIRS),
             daemon=True,
         ).start()
-        self.settings_note.setText("Rebuilding the file index in the background. This can take a few minutes.")    
+        self.settings_note.setText("Rebuilding the file index in the background. This can take a few minutes.")
