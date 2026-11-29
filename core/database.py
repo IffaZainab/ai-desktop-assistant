@@ -118,5 +118,16 @@ def search_index(words, folders_only: bool, limit: int = 30) -> list:
         ).fetchall()
     return [r[0] for r in rows]
 
+# ---------- SETTINGS ----------
+
+def get_setting(key: str, default: str = "") -> str:
+    value = _get_meta("setting_" + key)
+    return default if value is None else value
+
+
+def set_setting(key: str, value) -> None:
+    with _db() as db:
+        _set_meta(db, "setting_" + key, str(value))
+
 
 init_db()
