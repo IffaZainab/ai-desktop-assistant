@@ -301,4 +301,61 @@ class MainWindow(QWidget):
         bar.setTextVisible(False)
         layout.addWidget(label)
         layout.addWidget(bar)
-        return label, bar                 
+        return label, bar   
+
+    def _build_history_page(self) -> QWidget:
+        page = card_frame()
+        col = QVBoxLayout(page)
+        col.setContentsMargins(24, 20, 24, 20)
+        col.setSpacing(12)
+        top = QHBoxLayout()
+        top.addWidget(make_label("History", "title"))
+        top.addStretch()
+        refresh = QPushButton("Refresh")
+        refresh.clicked.connect(self.refresh_history)
+        clear = QPushButton("Clear history")
+        clear.clicked.connect(self.clear_history)
+        top.addWidget(refresh)
+        top.addWidget(clear)
+        col.addLayout(top)
+        self.history_view = QTextBrowser()
+        col.addWidget(self.history_view, 1)
+        return page
+
+    def _build_settings_page(self) -> QWidget:
+        page = card_frame()
+        col = QVBoxLayout(page)
+        col.setContentsMargins(24, 20, 24, 20)
+        col.setSpacing(14)
+        col.addWidget(make_label("Settings", "title"))
+
+        col.addWidget(make_label("Assistant name", "muted"))
+        name_row = QHBoxLayout()
+        self.name_input = QLineEdit(self.name)
+        save = QPushButton("Save name")
+        save.clicked.connect(self.save_name)
+        name_row.addWidget(self.name_input, 1)
+        name_row.addWidget(save)
+        col.addLayout(name_row)
+
+        self.speak_box = QCheckBox("Speak the replies aloud")
+        self.speak_box.setChecked(self.speak_enabled)
+        self.speak_box.toggled.connect(self.set_speak)
+        col.addWidget(self.speak_box)
+
+        buttons = QHBoxLayout()
+        test_voice = QPushButton("Test voice")
+        test_voice.clicked.connect(lambda: speak(f"Hello, I am {self.name}. How can I help you?"))
+        self.index_btn = QPushButton("Rebuild file index")
+        self.index_btn.clicked.connect(self.rebuild_index)
+        buttons.addWidget(test_voice)
+        buttons.addWidget(self.index_btn)
+        buttons.addStretch()
+        col.addLayout(buttons)
+
+        self.settings_note = make_label("", "muted")
+        self.settings_note.setWordWrap(True)
+        col.addWidget(self.settings_note)
+        col.addStretch()
+        col.addWidget(make_label("Local AI: Qwen2.5 1.5B (Ollama)   |   Voice: faster-whisper   |   Everything runs offline", "muted"))
+        return page                  
