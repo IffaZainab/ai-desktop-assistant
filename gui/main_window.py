@@ -359,3 +359,176 @@ class MainWindow(QWidget):
         col.addStretch()
         col.addWidget(make_label("Local AI: Qwen2.5 1.5B (Ollama)   |   Voice: faster-whisper   |   Everything runs offline", "muted"))
         return page                  
+
+
+    # ---------- small helpers ----------
+
+    def show_page(self, index: int):
+        self.pages.setCurrentIndex(index)
+        if index == 1:
+            self.refresh_history()
+
+    def set_state(self, state: str, text: str):
+        self.orb.set_state(state)
+        self.status_label.setText(text)
+
+    def set_idle(self):
+        if self.orb.state == "speaking":     # do not overwrite a newer state
+            self.set_state("idle", "Ready")
+
+    def update_stats(self):
+        cpu = int(psutil.cpu_percent(interval=None))
+        ram = int(psutil.virtual_memory().percent)
+        self.cpu_label.setText(f"CPU   {cpu}%")
+        self.cpu_bar.setValue(cpu)
+        self.ram_label.setText(f"RAM   {ram}%")
+        self.ram_bar.setValue(ram)
+        battery = psutil.sensors_battery()
+        if battery is None:
+            self.bat_label.setText("Battery   not available")
+            self.bat_bar.setValue(0)
+        else:
+            percent = int(battery.percent)
+            plugged = "  (charging)" if battery.power_plugged else ""
+            self.bat_label.setText(f"Battery   {percent}%{plugged}")
+            self.bat_bar.setValue(percent)
+
+    def _set_busy(self, busy: bool):
+        self.input.setEnabled(not busy)
+        self.send_btn.setEnabled(not busy)
+        self.mic_btn.setEnabled(not busy)
+        for button in self.action_buttons:
+            button.setEnabled(not busy)
+
+    # ---------- running commands ----------
+
+    def send_command(self):
+        text = self.input.text().strip()
+        if not text or self.worker is not None:
+            return
+        self.chat.add_message("You", text)
+        self.input.clear()
+        self._start_work(lambda announce: run_command(text, on_announce=announce), "Thinking...")
+
+    def run_quick(self, label: str, tool: str, args: dict):
+        if self.worker is not None:
+            return
+        self.chat.add_message("You", label.split("  ", 1)[-1])
+        self._start_work(lambda announce: execute(tool, args), "Working on it...")
+
+    def _start_work(self, func, status: str):
+        self.announced = False
+        self._set_busy(True)
+        self.set_state("thinking", status)
+        self.worker = Worker(func)
+        self.worker.announce.connect(self.show_announcement)
+        self.worker.done.connect(self.show_result)
+        self.worker.finished.connect(self._on_worker_finished)
+        self.worker.start()
+
+    def show_announcement(self, message: str):
+        self.announced = True
+        self.status_label.setText(message)
+        if self.speak_enabled:
+            speak(message)
+
+    def show_result(self, result: str):
+        self.chat.add_message("Assistant", result)
+        # We already said "Opening X." before the action, so skip "Opened X."
+        already_said = self.announced and result.startswith("Opened")
+        if self.speak_enabled and not already_said:
+            spoken = make_spoken(result)
+            speak(spoken)
+            self.set_state("speaking", "Speaking...")
+            # The orb "speaks" for about as long as the sentence takes to say
+            QTimer.singleShot(min(15000, 700 + len(spoken) * 65), self.set_idle)
+        else:
+            self.set_state("idle", "Ready")
+
+    def _on_worker_finished(self):
+        self.worker = None
+        self._set_busy(False)
+        self.input.setFocus()
+
+    # ---------- voice input ----------
+
+    def toggle_mic(self):
+        if self.worker is not None or self.stt_worker is not None:
+            return
+        if not self.recording:
+            try:
+                self.recorder.start()
+            except Exception as e:
+                self.set_state("idle", f"Microphone error: {e}")
+                return
+            self.recording = True
+            self.mic_btn.setText("⏹")
+            self.set_state("listening", "Listening... click ⏹ when you are done")
+        else:
+            audio = self.recorder.stop()
+            self.recording = False
+            self.mic_btn.setText("🎤")
+            self.mic_btn.setEnabled(False)
+            self.set_state("thinking", "Transcribing...")
+            self.stt_worker = TranscribeWorker(audio)
+            self.stt_worker.done.connect(self.on_transcribed)
+            self.stt_worker.finished.connect(self._on_stt_finished)
+            self.stt_worker.start()
+
+    def on_transcribed(self, text: str):
+        self.mic_btn.setEnabled(True)
+        if not text:
+            self.set_state("idle", "I didn't catch that. Please try again.")
+            return
+        self.input.setText(text)
+        self.send_command()
+
+    def _on_stt_finished(self):
+        self.stt_worker = None
+
+    # ---------- history and settings ----------
+
+    def refresh_history(self):
+        rows = database.load_history_rows(200)
+        if not rows:
+            self.history_view.setHtml("<p style='color:#8A819E;'>No history yet.</p>")
+            return
+        parts = []
+        for role, content, created in rows:
+            who = "You" if role == "user" else self.name
+            color = "#8A6FDB" if role == "user" else "#3FA58A"
+            body = html.escape(content).replace("\n", "<br>")
+            parts.append(
+                f"<p><b style='color:{color};'>{html.escape(who)}</b> "
+                f"<span style='color:#8A819E;'>{_local_time(created)}</span><br>{body}</p>"
+            )
+        self.history_view.setHtml("".join(parts))
+        bar = self.history_view.verticalScrollBar()
+        bar.setValue(bar.maximum())
+
+    def clear_history(self):
+        database.clear_history()
+        agent.HISTORY.clear()
+        self.refresh_history()
+
+    def save_name(self):
+        new_name = self.name_input.text().strip() or "Nova"
+        database.set_setting("name", new_name)
+        self.name = new_name
+        self.name_label.setText(new_name)
+        self.setWindowTitle(f"{new_name} - AI Desktop Assistant")
+        self.input.setPlaceholderText(f"Ask {new_name} or give a command...")
+        self.settings_note.setText(f"Saved. The assistant is now called {new_name}.")
+
+    def set_speak(self, enabled: bool):
+        self.speak_enabled = enabled
+        database.set_setting("speak", "1" if enabled else "0")
+
+    def rebuild_index(self):
+        self.index_btn.setEnabled(False)
+        threading.Thread(
+            target=database.build_index,
+            args=(file_tools._get_drives(), file_tools.SKIP_DIRS),
+            daemon=True,
+        ).start()
+        self.settings_note.setText("Rebuilding the file index in the background. This can take a few minutes.")    
