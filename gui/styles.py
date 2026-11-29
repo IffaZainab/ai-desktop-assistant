@@ -1,60 +1,56 @@
-"""Pastel colour scheme and the Qt style sheet for the whole app."""
+"""Dark colour scheme with pastel accents, and the Qt style sheet for the whole app."""
 
 COLORS = {
-    "BG": "#FBF8FF",        # page background (very light lavender)
-    "CARD": "#FFFFFF",
-    "BORDER": "#EBE4F7",
-    "TEXT": "#3B3355",      # soft plum, easy to read on pastel colours
-    "MUTED": "#8A819E",
-    "SIDEBAR": "#EFE8FB",
-    "LAV": "#CDB9F7",       # lavender
+    "BG": "#16141D",         # window background (dark plum, not blue)
+    "CARD": "#1F1C29",       # cards
+    "SURFACE": "#2A2636",    # buttons and input box
+    "SURFACEH": "#352F47",   # button hover
+    "BORDER": "#2F2B3F",
+    "TEXT": "#EDE8F7",
+    "MUTED": "#9A93AE",
+    "LAV": "#CDB9F7",        # pastel lavender (main accent)
     "LAVD": "#B9A2F0",
     "PINK": "#F9D5EC",
-    "PINKD": "#F5C2E0",
     "MINT": "#CFF1E3",
-    "MINTD": "#B9E8D5",
-    "PEACH": "#FFE3D1",
+    "INK": "#241C3A",        # dark text used on pastel backgrounds
+    "SCROLL": "#3A3450",
 }
 
 _TEMPLATE = """
 QWidget { color: @TEXT; font-family: 'Segoe UI'; font-size: 10pt; }
 QWidget#root { background: @BG; }
-QFrame#sidebar { background: @SIDEBAR; border-radius: 24px; }
-QFrame#card { background: @CARD; border: 1px solid @BORDER; border-radius: 20px; }
-
-QLabel#title { font-size: 13pt; font-weight: 700; }
+QFrame#card { background: @CARD; border: 1px solid @BORDER; border-radius: 18px; }
+QLabel { background: transparent; }
+QLabel#title { font-size: 12pt; font-weight: 700; }
 QLabel#muted { color: @MUTED; }
-QLabel#name { font-size: 22pt; font-weight: 700; }
-QLabel#status { color: @MUTED; font-size: 11pt; }
+QLabel#name { font-size: 16pt; font-weight: 700; color: @LAV; }
+QLabel#status { color: @MUTED; }
+QLabel#stat { color: @TEXT; min-width: 118px; }
+QToolTip { background: @SURFACE; color: @TEXT; border: 1px solid @BORDER; padding: 4px; }
 
-QPushButton { border: none; border-radius: 12px; padding: 9px 14px; background: @PINK; font-weight: 600; }
-QPushButton:hover { background: @PINKD; }
-QPushButton:disabled { background: #F2EEF8; color: #B9B1CC; }
-QPushButton#nav { background: transparent; border-radius: 16px; font-size: 17pt; padding: 10px; }
-QPushButton#nav:hover { background: #E4DAF8; }
-QPushButton#nav:checked { background: @LAV; }
-QPushButton#primary { background: @LAV; padding: 10px 22px; border-radius: 20px; }
+QPushButton { border: none; border-radius: 12px; padding: 9px 12px; background: @SURFACE; font-weight: 600; color: @TEXT; }
+QPushButton:hover { background: @SURFACEH; }
+QPushButton:disabled { background: @SURFACE; color: #5E5870; }
+QPushButton#tab { color: @MUTED; padding: 10px; }
+QPushButton#tab:checked { background: @LAV; color: @INK; }
+QPushButton#primary { background: @LAV; color: @INK; padding: 10px 22px; border-radius: 18px; }
 QPushButton#primary:hover { background: @LAVD; }
-QPushButton#mic { background: @MINT; border-radius: 22px; min-width: 44px; max-width: 44px; min-height: 44px; max-height: 44px; padding: 0; font-size: 14pt; }
-QPushButton#mic:hover { background: @MINTD; }
-QPushButton#action { background: @PEACH; padding: 10px 8px; }
-QPushButton#action:hover { background: #FFD3B8; }
+QPushButton#primary:disabled { background: @SURFACE; color: #5E5870; }
+QPushButton#action { padding: 9px 6px; }
 
-QLineEdit { background: #FFFFFF; border: 1px solid @BORDER; border-radius: 20px; padding: 10px 16px; selection-background-color: @LAV; }
+QLineEdit { background: @SURFACE; border: 1px solid @BORDER; border-radius: 18px; padding: 10px 16px; color: @TEXT; selection-background-color: @LAVD; }
 QLineEdit:focus { border: 1px solid @LAV; }
+QLineEdit:disabled { color: #5E5870; }
 
-QProgressBar { background: #F1ECFA; border: none; border-radius: 6px; min-height: 12px; max-height: 12px; }
-QProgressBar::chunk { background: @LAV; border-radius: 6px; }
+QProgressBar { background: @SURFACE; border: none; border-radius: 5px; min-height: 10px; max-height: 10px; }
+QProgressBar::chunk { background: @LAV; border-radius: 5px; }
 
-QScrollArea { border: none; background: transparent; }
+QScrollArea#chat { background: @CARD; border: none; }
+QWidget#chatViewport, QWidget#chatContainer { background: @CARD; }
 QScrollBar:vertical { width: 8px; background: transparent; margin: 0; }
-QScrollBar::handle:vertical { background: #DCD0F3; border-radius: 4px; min-height: 30px; }
+QScrollBar::handle:vertical { background: @SCROLL; border-radius: 4px; min-height: 30px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-QTextBrowser { background: transparent; border: none; }
-
-QCheckBox { spacing: 10px; }
-QCheckBox::indicator { width: 20px; height: 20px; border-radius: 6px; border: 2px solid @LAV; background: white; }
-QCheckBox::indicator:checked { background: @LAV; }
+QTextBrowser { background: @CARD; border: none; color: @TEXT; }
 """
 
 STYLE = _TEMPLATE
