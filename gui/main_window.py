@@ -131,4 +131,71 @@ class ChatView(QScrollArea):
 
     def _scroll_to_end(self):
         bar = self.verticalScrollBar()
-        bar.setValue(bar.maximum())        
+        bar.setValue(bar.maximum()) 
+
+class MainWindow(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("root")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet(STYLE)
+
+        self.name = database.get_setting("name", "Nova")
+        self.speak_enabled = database.get_setting("speak", "1") == "1"
+        self.worker = None
+        self.stt_worker = None
+        self.recorder = Recorder()
+        self.recording = False
+        self.announced = False
+        self.action_buttons = []
+
+        self.setWindowTitle(f"{self.name} - AI Desktop Assistant")
+        self.resize(1180, 740)
+        self.setMinimumSize(980, 640)
+
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(16, 16, 16, 16)
+        outer.setSpacing(16)
+        outer.addWidget(self._build_sidebar())
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self._build_assistant_page())   # page 0
+        self.pages.addWidget(self._build_history_page())     # page 1
+        self.pages.addWidget(self._build_settings_page())    # page 2
+        outer.addWidget(self.pages, 1)
+
+        self.chat.add_message(
+            "Assistant",
+            f"Hi, I'm {self.name}. Tell me what to do on your computer, by typing or by voice.",
+        )
+
+        self.stats_timer = QTimer(self)
+        self.stats_timer.timeout.connect(self.update_stats)
+        self.stats_timer.start(2000)
+        self.update_stats()
+
+    # ---------- building the pages ----------
+
+    def _build_sidebar(self) -> QFrame:
+        bar = QFrame()
+        bar.setObjectName("sidebar")
+        bar.setFixedWidth(76)
+        col = QVBoxLayout(bar)
+        col.setContentsMargins(10, 18, 10, 18)
+        col.setSpacing(10)
+        logo = QLabel("✨")
+        logo.setAlignment(Qt.AlignCenter)
+        logo.setStyleSheet("font-size: 22pt;")
+        col.addWidget(logo)
+        col.addSpacing(10)
+        group = QButtonGroup(self)
+        for index, (icon, tip) in enumerate([("💬", "Assistant"), ("🕘", "History"), ("⚙️", "Settings")]):
+            button = QPushButton(icon)
+            button.setObjectName("nav")
+            button.setCheckable(True)
+            button.setToolTip(tip)
+            button.setChecked(index == 0)
+            group.addButton(button)
+            button.clicked.connect(lambda checked=False, i=index: self.show_page(i))
+            col.addWidget(button)
+        col.addStretch()
+        return bar               
