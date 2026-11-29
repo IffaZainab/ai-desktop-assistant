@@ -129,5 +129,12 @@ def set_setting(key: str, value) -> None:
     with _db() as db:
         _set_meta(db, "setting_" + key, str(value))
 
+def load_history_rows(limit: int = 200) -> list:
+    """Returns (role, content, created) for the History page, oldest first."""
+    with _db() as db:
+        rows = db.execute(
+            "SELECT role, content, created FROM history ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+    return list(reversed(rows))        
 
 init_db()
