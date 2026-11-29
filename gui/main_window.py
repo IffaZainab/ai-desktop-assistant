@@ -90,3 +90,45 @@ class TranscribeWorker(QThread):
             print("Transcription error:", e)
             text = ""
         self.done.emit(text)
+
+class ChatView(QScrollArea):
+    """Scrolling list of chat bubbles."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.viewport().setAutoFillBackground(False)
+        self.container = QWidget()
+        self.container.setAutoFillBackground(False)
+        self.rows = QVBoxLayout(self.container)
+        self.rows.setContentsMargins(6, 6, 6, 6)
+        self.rows.setSpacing(12)
+        self.rows.addStretch()
+        self.setWidget(self.container)
+
+    def add_message(self, sender: str, text: str):
+        is_user = sender == "You"
+        stamp = datetime.now().strftime("%I:%M %p")
+        body = html.escape(text).replace("\n", "<br>")
+        bubble = QLabel(f"{body}<br><span style='color:#8A819E; font-size:8pt;'>{stamp}</span>")
+        bubble.setTextFormat(Qt.RichText)
+        bubble.setWordWrap(True)
+        bubble.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        bubble.setMaximumWidth(540)
+        color = "#E4D9FA" if is_user else "#E6F7EF"     # lavender for you, mint for the assistant
+        bubble.setStyleSheet(f"background: {color}; border-radius: 16px; padding: 10px 14px;")
+        line = QHBoxLayout()
+        if is_user:
+            line.addStretch()
+            line.addWidget(bubble)
+        else:
+            line.addWidget(bubble)
+            line.addStretch()
+        self.rows.insertLayout(self.rows.count() - 1, line)
+        QTimer.singleShot(60, self._scroll_to_end)
+
+    def _scroll_to_end(self):
+        bar = self.verticalScrollBar()
+        bar.setValue(bar.maximum())        
