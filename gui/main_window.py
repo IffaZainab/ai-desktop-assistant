@@ -1,25 +1,18 @@
-"""Main window: dark dashboard.
+"""Full window: dark dashboard.
 Left: tabs, quick actions, laptop stats and the orb. Right: chat or history."""
 import html
 from datetime import datetime, timezone
 
 import psutil
-from PySide6.QtCore import Qt, QThread, QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
     QProgressBar, QPushButton, QScrollArea, QStackedWidget, QTextBrowser,
     QVBoxLayout, QWidget,
 )
 
-from core import agent, database
-from core.agent import execute, run_command
-from core.speech import make_spoken, speak
-from core.voice import Recorder, transcribe
+from core import agent, config, database
 from gui.orb import OrbWidget
-from gui.styles import STYLE
-
-ASSISTANT_NAME = "Nova"          # change the assistant's name here
-IDLE_TEXT = "Click the orb to speak"
 
 # Quick actions run a tool directly (no AI), so they are instant and reliable
 QUICK_ACTIONS = [
@@ -56,40 +49,6 @@ def make_label(text: str, object_name: str = "") -> QLabel:
     return label
 
 
-class Worker(QThread):
-    """Runs any function in a background thread so the window never freezes."""
-    announce = Signal(str)   # short line said before an action, e.g. "Opening WhatsApp."
-    done = Signal(str)       # the final reply
-
-    def __init__(self, func):
-        super().__init__()
-        self.func = func
-
-    def run(self):
-        try:
-            result = self.func(self.announce.emit)
-        except Exception as e:
-            result = f"Something went wrong: {e}"
-        self.done.emit(result)
-
-
-class TranscribeWorker(QThread):
-    """Converts speech to text in a separate thread."""
-    done = Signal(str)
-
-    def __init__(self, audio):
-        super().__init__()
-        self.audio = audio
-
-    def run(self):
-        try:
-            text = transcribe(self.audio)
-        except Exception as e:
-            print("Transcription error:", e)
-            text = ""
-        self.done.emit(text)
-
-
 class ChatView(QScrollArea):
     """Scrolling list of chat bubbles."""
 
@@ -99,7 +58,6 @@ class ChatView(QScrollArea):
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        # Solid backgrounds (set in styles.py), so the area is never drawn black
         self.viewport().setObjectName("chatViewport")
         self.viewport().setAttribute(Qt.WA_StyledBackground, True)
         self.container = QWidget()
@@ -121,7 +79,6 @@ class ChatView(QScrollArea):
         bubble.setWordWrap(True)
         bubble.setTextInteractionFlags(Qt.TextSelectableByMouse)
         bubble.setMaximumWidth(620)
-        # Pastel lavender bubble for you, dark surface bubble for the assistant
         if is_user:
             style = "background: #CDB9F7; color: #241C3A;"
         else:
@@ -143,18 +100,14 @@ class ChatView(QScrollArea):
 
 
 class MainWindow(QWidget):
-    def __init__(self):
+    visibility_changed = Signal(bool)    # lets the orb hide while this window is open
+
+    def __init__(self, controller):
         super().__init__()
+        self.controller = controller
         self.setObjectName("root")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setStyleSheet(STYLE)
-
-        self.name = ASSISTANT_NAME
-        self.worker = None
-        self.stt_worker = None
-        self.recorder = Recorder()
-        self.recording = False
-        self.announced = False
+        self.name = config.ASSISTANT_NAME
         self.action_buttons = []
 
         self.setWindowTitle(f"{self.name} - AI Desktop Assistant")
@@ -170,15 +123,36 @@ class MainWindow(QWidget):
         self.pages.addWidget(self._build_history_page())   # page 1
         outer.addWidget(self.pages, 1)
 
-        self.chat.add_message(
-            "Assistant",
-            f"Hi, I'm {self.name}. Tell me what to do on your computer, by typing or by voice.",
-        )
+        self.chat.add_message("Assistant", config.GREETING)
+
+        # Listen to the controller
+        c = controller
+        c.user_said.connect(lambda text: self.chat.add_message("You", text))
+        c.assistant_said.connect(lambda text: self.chat.add_message("Assistant", text))
+        c.wake_greeting.connect(lambda text: self.chat.add_message("Assistant", text))
+        c.announced.connect(self.status_label.setText)
+        c.notice.connect(self.status_label.setText)
+        c.state_changed.connect(self.set_state)
+        c.busy_changed.connect(self._set_busy)
 
         self.stats_timer = QTimer(self)
         self.stats_timer.timeout.connect(self.update_stats)
         self.stats_timer.start(2000)
         self.update_stats()
+
+    # ---------- window events ----------
+
+    def closeEvent(self, event):
+        event.ignore()       # the app keeps running as the small orb
+        self.hide()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.visibility_changed.emit(True)
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.visibility_changed.emit(False)
 
     # ---------- building the window ----------
 
@@ -189,7 +163,6 @@ class MainWindow(QWidget):
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(12)
 
-        # Chat / History tabs
         tabs = QHBoxLayout()
         tabs.setSpacing(8)
         group = QButtonGroup(self)
@@ -203,7 +176,6 @@ class MainWindow(QWidget):
             tabs.addWidget(button)
         col.addLayout(tabs)
 
-        # Quick actions
         actions_card = card_frame()
         actions_col = QVBoxLayout(actions_card)
         actions_col.setContentsMargins(16, 14, 16, 16)
@@ -215,14 +187,13 @@ class MainWindow(QWidget):
             button = QPushButton(text)
             button.setObjectName("action")
             button.clicked.connect(
-                lambda checked=False, label=text, t=tool, a=args: self.run_quick(label, t, a)
+                lambda checked=False, label=text, t=tool, a=args: self.controller.run_quick(label, t, a)
             )
             self.action_buttons.append(button)
             grid.addWidget(button, i // 2, i % 2)
         actions_col.addLayout(grid)
         col.addWidget(actions_card)
 
-        # Live laptop stats
         stats_card = card_frame()
         stats_col = QVBoxLayout(stats_card)
         stats_col.setContentsMargins(16, 14, 16, 16)
@@ -233,9 +204,8 @@ class MainWindow(QWidget):
         self.bat_label, self.bat_bar = self._stat_row(stats_col, "Battery")
         col.addWidget(stats_card)
 
-        col.addStretch(1)       # pushes the orb to the bottom
+        col.addStretch(1)
 
-        # The orb: click to start listening, click again to stop
         orb_card = card_frame()
         orb_col = QVBoxLayout(orb_card)
         orb_col.setContentsMargins(16, 14, 16, 14)
@@ -243,13 +213,13 @@ class MainWindow(QWidget):
         orb_row = QHBoxLayout()
         orb_row.addStretch()
         self.orb = OrbWidget(150)
-        self.orb.clicked.connect(self.toggle_mic)
+        self.orb.clicked.connect(self.controller.toggle_listening)
         orb_row.addWidget(self.orb)
         orb_row.addStretch()
         orb_col.addLayout(orb_row)
         self.name_label = make_label(self.name, "name")
         self.name_label.setAlignment(Qt.AlignCenter)
-        self.status_label = make_label(IDLE_TEXT, "status")
+        self.status_label = make_label("Click the orb to speak", "status")
         self.status_label.setAlignment(Qt.AlignCenter)
         self.status_label.setWordWrap(True)
         self.status_label.setMinimumHeight(40)
@@ -320,11 +290,17 @@ class MainWindow(QWidget):
         self.orb.set_state(state)
         self.status_label.setText(text)
 
-    def set_idle(self):
-        if self.orb.state == "speaking":     # do not overwrite a newer state
-            self.set_state("idle", IDLE_TEXT)
+    def _set_busy(self, busy: bool):
+        self.input.setEnabled(not busy)
+        self.send_btn.setEnabled(not busy)
+        for button in self.action_buttons:
+            button.setEnabled(not busy)
+        if not busy:
+            self.input.setFocus()
 
     def update_stats(self):
+        if not self.isVisible():     # no need to update while only the orb is shown
+            return
         cpu = int(psutil.cpu_percent(interval=None))
         ram = int(psutil.virtual_memory().percent)
         self.cpu_label.setText(f"CPU   {cpu}%")
@@ -341,92 +317,12 @@ class MainWindow(QWidget):
             self.bat_label.setToolTip("Charging" if battery.power_plugged else "On battery")
             self.bat_bar.setValue(percent)
 
-    def _set_busy(self, busy: bool):
-        self.input.setEnabled(not busy)
-        self.send_btn.setEnabled(not busy)
-        for button in self.action_buttons:
-            button.setEnabled(not busy)
-
-    # ---------- running commands ----------
-
     def send_command(self):
         text = self.input.text().strip()
-        if not text or self.worker is not None or self.recording:
-            return
-        self.chat.add_message("You", text)
-        self.input.clear()
-        self._start_work(lambda announce: run_command(text, on_announce=announce), "Thinking...")
-
-    def run_quick(self, label: str, tool: str, args: dict):
-        if self.worker is not None or self.recording:
-            return
-        self.chat.add_message("You", label)
-        self._start_work(lambda announce: execute(tool, args), "Working on it...")
-
-    def _start_work(self, func, status: str):
-        self.announced = False
-        self._set_busy(True)
-        self.set_state("thinking", status)
-        self.worker = Worker(func)
-        self.worker.announce.connect(self.show_announcement)
-        self.worker.done.connect(self.show_result)
-        self.worker.finished.connect(self._on_worker_finished)
-        self.worker.start()
-
-    def show_announcement(self, message: str):
-        self.announced = True
-        self.status_label.setText(message)
-        speak(message)
-
-    def show_result(self, result: str):
-        self.chat.add_message("Assistant", result)
-        # We already said "Opening X." before the action, so skip "Opened X."
-        already_said = self.announced and result.startswith("Opened")
-        if already_said:
-            self.set_state("idle", IDLE_TEXT)
-            return
-        spoken = make_spoken(result)
-        speak(spoken)
-        self.set_state("speaking", "Speaking...")
-        # The orb "speaks" for about as long as the sentence takes to say
-        QTimer.singleShot(min(15000, 700 + len(spoken) * 65), self.set_idle)
-
-    def _on_worker_finished(self):
-        self.worker = None
-        self._set_busy(False)
-        self.input.setFocus()
-
-    # ---------- voice input (click the orb) ----------
-
-    def toggle_mic(self):
-        if self.worker is not None or self.stt_worker is not None:
-            return
-        if not self.recording:
-            try:
-                self.recorder.start()
-            except Exception as e:
-                self.set_state("idle", f"Microphone error: {e}")
-                return
-            self.recording = True
-            self.set_state("listening", "Listening... click the orb again to stop")
-        else:
-            audio = self.recorder.stop()
-            self.recording = False
-            self.set_state("thinking", "Transcribing...")
-            self.stt_worker = TranscribeWorker(audio)
-            self.stt_worker.done.connect(self.on_transcribed)
-            self.stt_worker.finished.connect(self._on_stt_finished)
-            self.stt_worker.start()
-
-    def on_transcribed(self, text: str):
         if not text:
-            self.set_state("idle", "I didn't catch that. Click the orb and try again.")
             return
-        self.input.setText(text)
-        self.send_command()
-
-    def _on_stt_finished(self):
-        self.stt_worker = None
+        self.input.clear()
+        self.controller.submit_text(text)
 
     # ---------- history ----------
 

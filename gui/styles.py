@@ -51,6 +51,9 @@ QScrollBar:vertical { width: 8px; background: transparent; margin: 0; }
 QScrollBar::handle:vertical { background: @SCROLL; border-radius: 4px; min-height: 30px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QTextBrowser { background: @CARD; border: none; color: @TEXT; }
+QMenu { background: @CARD; color: @TEXT; border: 1px solid @BORDER; border-radius: 10px; padding: 6px; }
+QMenu::item { padding: 8px 20px; border-radius: 8px; }
+QMenu::item:selected { background: @SURFACEH; }
 """
 
 STYLE = _TEMPLATE
