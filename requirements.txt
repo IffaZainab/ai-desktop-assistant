@@ -13,3 +13,4 @@ pyautogui
 pyperclip
 pywinauto
 pywin32
+vosk
