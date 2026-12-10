@@ -394,7 +394,7 @@ def make_announcement(tool: str, args: dict):
         "set_wifi": "Changing Wi-Fi.",
         "set_bluetooth": "Changing Bluetooth.",
         "set_airplane_mode": "Changing airplane mode.",
-        "media_control": "Okay.",
+        "media_control": "Done.",
         "lock_screen": "Locking the screen.",
         "sleep_computer": "Going to sleep.",
         "get_battery_info": "Checking the battery.",
