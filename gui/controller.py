@@ -4,7 +4,7 @@ import time
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
 
 from core.agent import execute, run_command
-from core.speech import is_speaking, make_spoken, speak
+from core.speech import is_speaking, make_spoken, speak, stop_speaking
 from core.voice import VoiceListener
 
 
@@ -48,6 +48,8 @@ class AssistantController(QObject):
         self.listener.transcript_ready.connect(self._on_transcript)
         self.listener.no_speech.connect(self._on_no_speech)
         self.listener.error.connect(self._on_listener_error)
+        self.listener.farewell.connect(self.wake_greeting)     # goodbye is shown like the greeting
+        self.listener.interrupted.connect(self._on_interrupt)        
 
         # Watches for the moment the assistant stops talking
         self.speak_timer = QTimer(self)
@@ -67,7 +69,10 @@ class AssistantController(QObject):
     # ----- things the windows can ask for -----
 
     def toggle_listening(self):
-        """The orb was clicked: start listening, or stop and process."""
+        """The orb was clicked: stop talking, or start listening."""
+        if is_speaking():
+            stop_speaking()          # clicking the orb while she talks = stop
+            return
         if self.busy:
             return
         if not self.listener.isRunning():
@@ -77,8 +82,9 @@ class AssistantController(QObject):
 
     def submit_text(self, text: str):
         text = text.strip()
-        if not text or self.busy:
+        if not text or self.worker is not None:     # a command is still running
             return
+        stop_speaking()                             # a new command cuts off the old reply
         self.user_said.emit(text)
         self._run(lambda announce: run_command(text, on_announce=announce), "Thinking...")
 
@@ -117,10 +123,10 @@ class AssistantController(QObject):
         self.worker = None
 
     def _check_speaking(self):
-        """When the assistant has finished talking, it goes back to waiting."""
+        """When the assistant has finished talking, it goes back to listening."""
         if self.state == "speaking" and not is_speaking() and time.time() - self._speaking_since > 0.3:
             self._set_busy(False)
-            self._set_state("idle", self.listener.idle_text())
+            self._set_state(*self.listener.current_state())
 
     # ----- messages from the microphone thread -----
 
@@ -129,7 +135,16 @@ class AssistantController(QObject):
             return
         self._set_state(state, text)
 
+    def _on_interrupt(self):
+        """The user said stop/okay/Nova while she was talking."""
+        if self.worker is None:      # nothing is running, so we are free again
+            self._set_busy(False)
+            self._set_state(*self.listener.current_state())
+
     def _on_transcript(self, text: str):
+        if self.worker is not None:
+            self.notice.emit("Still working on the last command.")
+            return
         self.submit_text(text)
 
     def _on_no_speech(self):
