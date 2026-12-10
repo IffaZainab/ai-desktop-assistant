@@ -1,40 +1,77 @@
+"""Text to speech with instant stop (Windows SAPI, one permanent thread)."""
+import queue
+import re
 import threading
 from pathlib import Path
 
-import pyttsx3
+import pythoncom
+import win32com.client
 
-_engine_lock = threading.Lock()   # only one voice at a time
-_pending = 0                      # sentences that are waiting or being spoken
-_pending_lock = threading.Lock()
+_queue = queue.Queue()
+_pending = 0                 # sentences waiting or being spoken
+_generation = 0              # stop_speaking() increases this; older sentences are dropped
+_recent = []                 # text spoken since the queue was last empty
+_lock = threading.Lock()
 
 
-def _speak_worker(text: str):
+def _worker():
     global _pending
+    pythoncom.CoInitialize()
     try:
-        with _engine_lock:
-            try:
-                engine = pyttsx3.init()
-                engine.say(text)
-                engine.runAndWait()
-                engine.stop()
-            except Exception as e:
-                print("Speech error:", e)
-    finally:
-        with _pending_lock:
-            _pending -= 1
+        voice = win32com.client.Dispatch("SAPI.SpVoice")
+        # voice.Rate = 0     # -10 (slow) to 10 (fast), if you want to change the speed
+    except Exception as e:
+        print("Speech error:", e)
+        voice = None
+
+    while True:
+        gen, text = _queue.get()
+        try:
+            if voice is not None and gen == _generation:
+                voice.Speak(text, 1)                      # 1 = asynchronous
+                while not voice.WaitUntilDone(80):        # check every 80 ms
+                    if gen != _generation:                # stop_speaking() was called
+                        voice.Speak("", 3)                # 3 = async + purge = stop now
+                        break
+        except Exception as e:
+            print("Speech error:", e)
+        finally:
+            with _lock:
+                _pending -= 1
+                if _pending == 0:
+                    _recent.clear()
+
+
+threading.Thread(target=_worker, daemon=True).start()
 
 
 def is_speaking() -> bool:
-    """True while the assistant is talking, so the microphone can ignore its own voice."""
-    with _pending_lock:
+    """True while the assistant is talking or has sentences waiting."""
+    with _lock:
         return _pending > 0
 
 
 def speak(text: str):
     global _pending
-    with _pending_lock:          # counted immediately, before the thread even starts
-        _pending += 1
-    threading.Thread(target=_speak_worker, args=(text,), daemon=True).start()
+    with _lock:
+        _pending += 1                  # counted immediately
+        _recent.append(text)
+        gen = _generation
+    _queue.put((gen, text))
+
+
+def stop_speaking():
+    """Stops the current sentence and throws away everything that is waiting."""
+    global _generation
+    with _lock:
+        _generation += 1
+
+
+def spoken_words() -> set:
+    """Words the assistant is saying right now (so it never mistakes its own 'okay' for you)."""
+    with _lock:
+        text = " ".join(_recent)
+    return set(re.findall(r"[a-z']+", text.lower()))
 
 
 def make_spoken(result: str) -> str:
@@ -43,6 +80,6 @@ def make_spoken(result: str) -> str:
     if text.startswith("Opened:"):
         return "Opened " + Path(text[len("Opened:"):].strip()).name
     lines = text.split("\n")
-    if len(lines) > 3:           # long list: only the first line
+    if len(lines) > 3:
         return lines[0]
     return text[:400]
