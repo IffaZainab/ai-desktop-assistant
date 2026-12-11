@@ -1,4 +1,4 @@
-"""Voice: wake word ("Hey Nova"), continuous session, barge-in and speech to text."""
+"""Voice: wake word ("Hey mycroft"), continuous session, barge-in and speech to text."""
 import json
 import re
 import threading
@@ -18,16 +18,19 @@ SAMPLE_RATE = 16000
 BLOCK = 1600                  # 0.1 second of audio per read
 INPUT_DEVICE = None           # None = default microphone
 
-# Saying one of these while Nova is talking makes her stop at once
-INTERRUPT_WORDS = {"stop", "okay", "ok", "enough", "wait", "cancel", "quiet"}
+# Saying one of these while mycroft is talking makes her stop at once
+INTERRUPT_WORDS = {"stop"}
 
-# Saying one of these ends the conversation (back to "Hey Nova" mode)
+# Saying one of these ends the conversation (back to "Hey mycroft" mode)
 EXIT_PATTERN = re.compile(
-    r"^(?:(?:okay|ok|alright|hey)\s+)?(?:nova\s+)?"
+    r"^(?:(?:okay|ok|alright|hey)\s+)?(?:mycroft\s+)?"
     r"(?:exit|goodbye|good bye|bye|bye bye|that'?s all|stop listening|deactivate)"
-    r"(?:\s+(?:nova|now|please))?$"
+    r"(?:\s+(?:mycroft|now|please))?$"
 )
-FAREWELL = "Okay, goodbye. Say Hey Nova when you need me."
+FAREWELL = "Okay, goodbye."
+WAKE_THRESHOLD = 0.5            # normal
+WAKE_THRESHOLD_SPEAKING = 0.7   # jab wo bol raha ho (echo se bachne ke liye)
+WAKE_CHUNK = 1280               # openWakeWord 80 ms ke chunks leta hai
 
 # ---------- speech to text (Whisper) ----------
 
@@ -125,8 +128,8 @@ def fix_transcript(text: str) -> str:
     text = text.strip()
     if re.sub(r"[^a-z ]", "", text.lower()).strip() in _JUNK:
         return ""
-    name = re.escape(config.ASSISTANT_NAME.lower())
-    text = re.sub(rf"^(?:hey|hi|okay|ok)?[\s,]*{name}\b[\s,.!:-]*", "", text, flags=re.IGNORECASE)
+    names = "|".join(re.escape(n.lower()) for n in [config.ASSISTANT_NAME, *config.WAKE_ALIASES])
+    text = re.sub(rf"^(?:hey|hi|okay|ok)?[\s,]*(?:{names})\b[\s,.!:-]*", "", text, flags=re.IGNORECASE)
     text = _LEADING_FILLER.sub("", text)
     if _normalize(text) in INTERRUPT_WORDS:      # just "stop" or "okay": nothing to do
         return ""
@@ -168,7 +171,7 @@ def transcribe(audio) -> str:
 class VoiceListener(QThread):
     """Listens to the microphone all the time.
 
-    Not in a session : waits for "Hey Nova".
+    Not in a session : waits for "Hey mycroft".
     In a session     : records every sentence you say, until you say "exit".
     While talking    : keeps listening for stop words and stops at once.
     """
@@ -176,14 +179,14 @@ class VoiceListener(QThread):
     state_changed = Signal(str, str)    # orb state, status text
     wake_detected = Signal(str)         # greeting text
     farewell = Signal(str)              # goodbye text
-    interrupted = Signal()              # the user stopped Nova while she was talking
+    interrupted = Signal()              # the user stopped mycroft while she was talking
     transcript_ready = Signal(str)      # what the user said
     no_speech = Signal()
     error = Signal(str)
 
     def __init__(self):
         super().__init__()
-        self.busy = False               # set while a command runs or Nova is talking
+        self.busy = False               # set while a command runs or mycroft is talking
         self.wake_ready = False
         self._stop = False
         self._manual = False            # the orb was clicked
@@ -202,9 +205,10 @@ class VoiceListener(QThread):
         self._wait_limit = 6.0
         self._threshold = 0.012
         self._stream = None
-        self._detector = None           # listens for "Hey Nova"
-        self._interrupter = None        # listens for stop words while Nova talks
-        self._wake_words = {config.ASSISTANT_NAME.lower()} | {a.lower() for a in config.WAKE_ALIASES}
+        self._detector = None           # listens for "Hey mycroft"
+        self._interrupter = None        # listens for stop words while mycroft talks
+        self._wake_buf = np.zeros(0, dtype=np.int16)
+       
 
     # ----- called from the window (GUI thread) -----
 
@@ -259,33 +263,38 @@ class VoiceListener(QThread):
                 pass
 
     def _make_recognizers(self):
+        detector = interrupter = None
+        try:
+            import openwakeword
+            from openwakeword.model import Model as WakeModel
+            try:
+                detector = WakeModel(wakeword_models=[config.WAKE_MODEL], inference_framework="onnx")
+            except Exception:
+                openwakeword.utils.download_models()
+                detector = WakeModel(wakeword_models=[config.WAKE_MODEL], inference_framework="onnx")
+        except Exception as e:
+            self.error.emit(f"Wake word is off ({e}). You can still click the orb to talk.")
         try:
             from vosk import KaldiRecognizer, Model, SetLogLevel
             SetLogLevel(-1)
-            model = Model(lang="en-us")      # small English model, downloaded once
-            wake = []
-            for word in sorted(self._wake_words):
-                wake += [word, f"hey {word}", f"okay {word}", f"ok {word}"]
-            stops = sorted(INTERRUPT_WORDS | self._wake_words)
-            # Listening only for these phrases (plus "[unk]" for everything else) is much more accurate
-            detector = KaldiRecognizer(model, SAMPLE_RATE, json.dumps(wake + ["[unk]"]))
-            interrupter = KaldiRecognizer(model, SAMPLE_RATE, json.dumps(stops + ["[unk]"]))
-            return detector, interrupter
+            model = Model(lang="en-us")
+            interrupter = KaldiRecognizer(model, SAMPLE_RATE, json.dumps(["stop", "[unk]"]))
+            interrupter.SetWords(True)
         except Exception as e:
-            self.error.emit(f"Wake word is off ({e}). You can still click the orb to talk.")
-            return None, None
-
+            self.error.emit(f"Stop word is off ({e}).")
+        return detector, interrupter
+    
     def _handle(self, block):
         now = time.time()
         rms = float(np.sqrt(np.mean((block.astype(np.float32) / 32768.0) ** 2)))
         self._preroll.append(block.copy())
 
-        # 1) Nova is talking: the microphone stays on, but only for stop words
+        # 1) mycroft is talking: the microphone stays on, but only for stop words
         if is_speaking() and self._mode != "record":
             self._was_speaking = True
-            self._quiet_until = now + 0.5
+            self._quiet_until = now + 0.8
             self._manual = False
-            if self._interrupter is not None and self._heard_interrupt(block):
+            if self._wake_hit(block, WAKE_THRESHOLD_SPEAKING) or self._heard_stop(block):
                 self._interrupted()
             return
 
@@ -318,7 +327,7 @@ class VoiceListener(QThread):
         self._noise.append(rms)
         if self._session:
             self._listen_in_session(rms, now)
-        elif self._detector is not None and self._heard_wake_word(block):
+        elif self._wake_hit(block, WAKE_THRESHOLD):
             self._begin_session()
 
     # ----- session -----
@@ -335,8 +344,7 @@ class VoiceListener(QThread):
         self._session = False
         self._mode = "wait"
         self._onset = 0
-        if self._detector is not None:
-            self._detector.Reset()
+        self._reset_detectors()
         speak(message)
         self.farewell.emit(message)
         self.state_changed.emit("speaking", message)
@@ -345,7 +353,7 @@ class VoiceListener(QThread):
         """No wake word: start recording as soon as someone starts talking."""
         timeout = getattr(config, "SESSION_TIMEOUT", 0)
         if timeout and now - self._last_activity > timeout:
-            self._end_session("I'll go quiet now. Say Hey Nova when you need me.")
+            self._end_session("I'll go quiet now.")
             return
         if rms > self._speech_threshold(3.5, 0.015):
             self._onset += 1
@@ -357,22 +365,38 @@ class VoiceListener(QThread):
 
     # ----- barge-in -----
 
-    def _heard_interrupt(self, block) -> bool:
+    def _wake_hit(self, block, threshold) -> bool:
+        """Audio openWakeWord ko deta hai. True agar 'Hey Mycroft' suna gaya."""
+        if self._detector is None:
+            return False
+        self._wake_buf = np.concatenate([self._wake_buf, block])
+        hit = False
+        while len(self._wake_buf) >= WAKE_CHUNK:
+            chunk, self._wake_buf = self._wake_buf[:WAKE_CHUNK], self._wake_buf[WAKE_CHUNK:]
+            scores = self._detector.predict(chunk)
+            if max(scores.values(), default=0.0) >= threshold:
+                hit = True
+        if hit:
+            self._reset_detectors()
+        return hit
+
+    def _heard_stop(self, block) -> bool:
+        """Sirf final result aur high confidence wala 'stop' count hota hai."""
         rec = self._interrupter
-        if rec.AcceptWaveform(block.tobytes()):
-            text = json.loads(rec.Result()).get("text", "")
-        else:
-            text = json.loads(rec.PartialResult()).get("partial", "")
-        words = set(text.split()) & (INTERRUPT_WORDS | self._wake_words)
-        # If Nova herself is saying "okay", her own echo must not stop her
-        spoken = spoken_words()
-        if {"okay", "ok"} & spoken:
-            spoken |= {"okay", "ok"}
-        words -= spoken
-        if words:
-            rec.Reset()
-            return True
-        return False
+        if rec is None or "stop" in spoken_words():
+            return False
+        if not rec.AcceptWaveform(block.tobytes()):
+            return False
+        words = json.loads(rec.Result()).get("result", [])
+        return any(w.get("word") == "stop" and w.get("conf", 0) >= 0.9 for w in words)
+
+    def _reset_detectors(self):
+        self._wake_buf = np.zeros(0, dtype=np.int16)
+        if self._detector is not None:
+            self._detector.reset()
+        if self._interrupter is not None:
+            self._interrupter.Reset()    
+
 
     def _interrupted(self):
         stop_speaking()
@@ -384,18 +408,6 @@ class VoiceListener(QThread):
             self._start_recording(preroll=4, wait_limit=4.0)
         self.interrupted.emit()
 
-    # ----- wake word -----
-
-    def _heard_wake_word(self, block) -> bool:
-        rec = self._detector
-        if rec.AcceptWaveform(block.tobytes()):
-            text = json.loads(rec.Result()).get("text", "")
-        else:
-            text = json.loads(rec.PartialResult()).get("partial", "")
-        if self._wake_words & set(text.split()):
-            rec.Reset()
-            return True
-        return False
 
     # ----- recording -----
 
@@ -476,9 +488,7 @@ class VoiceListener(QThread):
                 self._stream.read(available)
         except Exception:
             pass
-        for rec in (self._detector, self._interrupter):
-            if rec is not None:
-                rec.Reset()
+        self._reset_detectors()
         self._noise.clear()
         self._preroll.clear()
         self._onset = 0
