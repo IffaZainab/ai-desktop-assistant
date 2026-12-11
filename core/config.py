@@ -1,12 +1,12 @@
 """Settings that are easy to change in one place."""
 
-ASSISTANT_NAME = "Nova"       # the name you say after "Hey"
+ASSISTANT_NAME = "Mycroft"
+WAKE_MODEL = "hey_mycroft"
 USER_NAME = "Iffa"            # used in the greeting
+WAKE_ALIASES = ["microsoft", "my croft"]   # Whisper aksar Mycroft ko aisa likhta hai
 GREETING = f"Hi {USER_NAME}, how can I help you?"
 SESSION_TIMEOUT = 0    # seconds of silence before Nova goes back to "Hey Nova" mode. 0 = stay active until you say "exit"
 
-# Extra spellings the wake word recogniser may produce for the name, e.g. ["noah"].
-# Leave it empty until the test below shows that you need it.
-WAKE_ALIASES = []
+
 
 WHISPER_MODEL = "small.en"    # use "base.en" if the laptop becomes too slow
