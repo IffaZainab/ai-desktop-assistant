@@ -395,7 +395,7 @@ class VoiceListener(QThread):
         if self._detector is not None:
             self._detector.reset()
         if self._interrupter is not None:
-            self._interrupter.Reset()    
+            self._interrupter.Reset()   
 
 
     def _interrupted(self):
