@@ -15,3 +15,4 @@ pywinauto
 pywin32
 vosk
 openwakeword
+ddgs
