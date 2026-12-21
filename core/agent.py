@@ -6,6 +6,7 @@ from core.whatsapp import WHATSAPP_TOOLS
 TOOLS.update(SYSTEM_TOOLS)
 TOOLS.update(WHATSAPP_TOOLS)
 from core.window_control import WINDOW_TOOLS
+from core import window_control
 TOOLS.update(WINDOW_TOOLS)
 from core import registry
 import core.plugins  # noqa: F401
@@ -369,6 +370,40 @@ def _follow_up(user_text: str):
             return tool, args
     return None
 
+# ---- a question we just asked, e.g. "close just the tab, or the whole window?" ----
+PENDING = {}
+TAB_ANSWER = re.compile(r"^(?:please\s+)?(?:(?:close\s+)?(?:only|just)\s+(?:this|that|it|the tab|(?:the\s+)?\w+\s+tab)|(?:close\s+)?(?:the\s+|this\s+|that\s+)?(?:\w+\s+)?tab|(?:close\s+)?(?:this|that|it)(?:\s+one)?|the\s+one|one)$")
+WHOLE_ANSWER = re.compile(r"^(?:please\s+)?(?:(?:close\s+)?(?:the\s+)?(?:whole|entire|full|all)(?:\s+(?:of\s+it|thing|browser|window|\w+))?|everything|both|(?:the\s+)?(?:browser|window))$")
+NO_ANSWER = re.compile(r"^(?:no|nope|cancel|never\s?mind|neither|don'?t|do not|leave it|forget it)$")
+
+
+def _answer_pending(user_text: str):
+    """Handles the answer to our question. Returns a reply, or None if the
+    sentence is about something else (then it is processed normally)."""
+    if not PENDING:
+        return None
+    pending = dict(PENDING)
+    PENDING.clear()
+    text = re.sub(r"[^a-z' ]", "", user_text.lower()).strip()
+    text = re.sub(r"\s+(?:please|thanks|thank you)$", "", text)
+    browser, target = pending["browser"], pending["target"]
+    if NO_ANSWER.match(text):
+        return "Left it open."
+    if re.search(r"\btabs?\b", text) and len(text.split()) <= 6 and not WHOLE_ANSWER.match(text):
+        choice = "tab" if TAB_ANSWER.match(text) else None
+    elif WHOLE_ANSWER.match(text) or text in (browser, f"the {browser}", f"whole {browser}"):
+        choice = "whole"
+    elif TAB_ANSWER.match(text) or text in (target, f"just {target}", f"only {target}", f"the {target}"):
+        choice = "tab"
+    else:
+        choice = None
+    if choice is None:
+        return None
+    file_tools.LAST_OPENED = ""
+    if choice == "tab":
+        return window_control.close_tab(pending["hwnd"], target)
+    return execute("control_window", {"action": "close", "app_name": browser})
+
 def pick_from_list(user_text: str):
     if not file_tools.LAST_RESULTS:
         return None
@@ -482,6 +517,10 @@ def execute(tool: str, args: dict) -> str:
 
 
 def run_command(user_text: str, on_announce=None) -> str:
+    answer = _answer_pending(user_text)
+    if answer is not None:
+        _remember(user_text, answer)
+        return answer
     number = pick_from_list(user_text)
     if number is not None:
         if on_announce:
@@ -500,6 +539,17 @@ def run_command(user_text: str, on_announce=None) -> str:
     window_command = _parse_window_command(user_text)
     if window_command:
         action, target = window_command
+        if action == "close":
+            tab = window_control.browser_tab_target(target)
+            if tab:
+                window, query = tab
+                browser = window_control._label(window)
+                site = {"youtube": "YouTube"}.get(query, query.title())
+                PENDING.update(hwnd=window["hwnd"], target=query, browser=browser)
+                reply = (f"{site} is open in {browser.title()}. "
+                         f"Close just that tab, or the whole {browser.title()} window?")
+                _remember(user_text, reply)
+                return reply
         if on_announce:
             on_announce(f"{WINDOW_ANNOUNCE[action]} {target or 'it'}.")
         reply = execute("control_window", {"action": action, "app_name": target})

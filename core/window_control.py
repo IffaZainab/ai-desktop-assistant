@@ -1,7 +1,8 @@
 """Window control: close, minimize, maximize or restore any open app window."""
 import ctypes
 import os
-
+import time
+import pyautogui
 import psutil
 import win32con
 import win32gui
@@ -114,6 +115,40 @@ def _bring_to_front(hwnd):
         win32gui.SetForegroundWindow(hwnd)
     except Exception:
         pass
+
+BROWSERS = {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi"}
+
+
+def browser_tab_target(app_name: str):
+    """'close youtube' when YouTube is a tab in a browser -> (window, 'youtube').
+    Returns None for 'close chrome' (the whole browser) and for normal apps."""
+    window, _windows, generic = _target_window(str(app_name), "close")
+    if window is None:
+        return None
+    process = window["process"].lower().removesuffix(".exe")
+    if process not in BROWSERS:
+        return None
+    name = str(app_name).strip().lower()
+    query = tools.LAST_OPENED if generic else APP_ALIASES.get(name, name)
+    if not query or query in process or process in query:
+        return None
+    return window, query
+
+
+def close_tab(hwnd: int, query: str) -> str:
+    """Closes only the active tab of a browser window (Ctrl+W)."""
+    try:
+        title = win32gui.GetWindowText(hwnd).lower()
+    except Exception:
+        title = ""
+    if query not in title:
+        return f"The {query} tab isn't the active tab anymore, so I didn't close anything."
+    _bring_to_front(hwnd)
+    time.sleep(0.5)
+    if ctypes.windll.user32.GetForegroundWindow() != hwnd:
+        return "I couldn't bring the browser to the front, so I didn't close anything."
+    pyautogui.hotkey("ctrl", "w")
+    return "Closed the tab."
 
 
 def control_window(action: str, app_name: str = "") -> str:
