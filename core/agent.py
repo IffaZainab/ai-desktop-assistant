@@ -335,14 +335,21 @@ ORDINALS = {
 # ---- follow-ups: "again", "more", "less" ----
 LAST_ACTION = {}          # the last repeatable tool and its arguments
 REPEATABLE = {"change_volume", "change_brightness", "media_control"}
-AGAIN = re.compile(r"^(?:please\s+)?(?:do it again|again|once more|one more time|repeat that|repeat|more|a bit more|a little more|even more)$")
+AGAIN = re.compile(r"^(?:please\s+)?(?:do it again|again|once more|one more time|repeat that|repeat|more|a bit more|a little more|even more|more please)$")
 REVERSE = re.compile(r"^(?:please\s+)?(?:less|a bit less|a little less|too much|the opposite|other way|undo|undo that)$")
+DIRECTIONAL = re.compile(
+    r"^(?:please\s+)?(?:a\s+(?:little\s+)?(?:bit\s+)?)?(?:(?:turn|make|put|bring)\s+it\s+)?"
+    r"(increase|raise|up|higher|louder|brighter|decrease|reduce|lower|down|quieter|softer|dimmer)"
+    r"(?:\s+(?:it|more|again|a bit|a little|a little bit|some more))*(?:\s+please)?$")
+DIRECTION_OF = {"increase": "up", "raise": "up", "up": "up", "higher": "up", "louder": "up",
+                "brighter": "up", "decrease": "down", "reduce": "down", "lower": "down",
+                "down": "down", "quieter": "down", "softer": "down", "dimmer": "down"}
 FLIP = {"up": "down", "down": "up", "increase": "decrease", "decrease": "increase",
         "raise": "lower", "lower": "raise", "next": "previous", "previous": "next"}
 
 
 def _follow_up(user_text: str):
-    """Returns (tool, args) for 'again' or 'less', or None."""
+    """Returns (tool, args) for 'again', 'less', 'increase it', or None."""
     if not LAST_ACTION:
         return None
     text = re.sub(r"[^a-z ]", "", user_text.lower()).strip()
@@ -354,6 +361,11 @@ def _follow_up(user_text: str):
         flipped = FLIP.get(str(args.get(key, "")).lower())
         if flipped:
             args[key] = flipped
+            return tool, args
+    if tool in ("change_volume", "change_brightness"):
+        m = DIRECTIONAL.match(text)
+        if m:
+            args["direction"] = DIRECTION_OF[m.group(1)]
             return tool, args
     return None
 
