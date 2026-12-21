@@ -7,6 +7,8 @@ TOOLS.update(SYSTEM_TOOLS)
 TOOLS.update(WHATSAPP_TOOLS)
 from core.window_control import WINDOW_TOOLS
 TOOLS.update(WINDOW_TOOLS)
+from core import registry
+import core.plugins  # noqa: F401
 import re
 from core import tools as file_tools
 from difflib import SequenceMatcher
@@ -144,7 +146,10 @@ Reply in the same language the user writes in (English, Urdu, or Roman Urdu).
 You cannot see live information like news or sports scores. If asked, say so honestly instead of guessing.
 If the user asks you to do something on the computer that you cannot do, say you can't do that yet."""
 
-
+def build_router_prompt() -> str:
+    """The hand-written prompt plus every tool that registered itself with @tool."""
+    prompt = ROUTER_PROMPT.replace("- chat: no args.", registry.prompt_tools() + "- chat: no args.", 1)
+    return prompt + registry.prompt_examples()
 
 def _remember(user_text: str, reply: str):
     HISTORY.append({"role": "user", "content": user_text})
@@ -159,7 +164,7 @@ def decide(user_text: str) -> dict:
         response = ollama.chat(
             model=MODEL,
             messages=[
-                {"role": "system", "content": ROUTER_PROMPT},
+                {"role": "system", "content": build_router_prompt()},
                 {"role": "user", "content": user_text},
             ],
             format="json",
@@ -260,7 +265,7 @@ TOOL_TRIGGERS = {
 
 
 def _is_relevant(tool: str, user_text: str) -> bool:
-    triggers = TOOL_TRIGGERS.get(tool)
+    triggers = TOOL_TRIGGERS.get(tool) or registry.triggers_for(tool)
     if triggers is None:        # tools without triggers are always allowed
         return True
     text = user_text.lower()
@@ -327,6 +332,30 @@ ORDINALS = {
     "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10,
 }
 
+# ---- follow-ups: "again", "more", "less" ----
+LAST_ACTION = {}          # the last repeatable tool and its arguments
+REPEATABLE = {"change_volume", "change_brightness", "media_control"}
+AGAIN = re.compile(r"^(?:please\s+)?(?:do it again|again|once more|one more time|repeat that|repeat|more|a bit more|a little more|even more)$")
+REVERSE = re.compile(r"^(?:please\s+)?(?:less|a bit less|a little less|too much|the opposite|other way|undo|undo that)$")
+FLIP = {"up": "down", "down": "up", "increase": "decrease", "decrease": "increase",
+        "raise": "lower", "lower": "raise", "next": "previous", "previous": "next"}
+
+
+def _follow_up(user_text: str):
+    """Returns (tool, args) for 'again' or 'less', or None."""
+    if not LAST_ACTION:
+        return None
+    text = re.sub(r"[^a-z ]", "", user_text.lower()).strip()
+    tool, args = LAST_ACTION["tool"], dict(LAST_ACTION["args"])
+    if AGAIN.match(text):
+        return tool, args
+    if REVERSE.match(text):
+        key = "action" if tool == "media_control" else "direction"
+        flipped = FLIP.get(str(args.get(key, "")).lower())
+        if flipped:
+            args[key] = flipped
+            return tool, args
+    return None
 
 def pick_from_list(user_text: str):
     if not file_tools.LAST_RESULTS:
@@ -434,6 +463,9 @@ def execute(tool: str, args: dict) -> str:
     except Exception as e:
         return f"Tool '{tool}' failed: {e}"
     _note_opened(tool, reply)
+    LAST_ACTION.clear()
+    if tool in REPEATABLE:
+        LAST_ACTION.update(tool=tool, args=args)
     return reply
 
 
@@ -443,6 +475,12 @@ def run_command(user_text: str, on_announce=None) -> str:
         if on_announce:
             on_announce(f"Opening number {number}.")
         reply = execute("open_result", {"number": number})
+        _remember(user_text, reply)
+        return reply
+    follow_up = _follow_up(user_text)
+    if follow_up:
+        tool, args = follow_up
+        reply = execute(tool, args)
         _remember(user_text, reply)
         return reply
 
@@ -476,6 +514,14 @@ def run_command(user_text: str, on_announce=None) -> str:
         _remember(user_text, reply)
         return reply    
 
+    # Rule-based commands from plugins (no model needed)
+    hit = registry.match_pattern(user_text)
+    if hit:
+        tool, args = hit
+        reply = execute(tool, args)
+        _remember(user_text, reply)
+        return reply
+    
     decision = decide(user_text)
     if "error" in decision:
         return decision["error"]
@@ -502,6 +548,7 @@ def run_command(user_text: str, on_announce=None) -> str:
         args = cleaned               
 
     if tool in (None, "chat", "none") or tool not in TOOLS:
+        LAST_ACTION.clear()
         reply = chat_reply(user_text)
     else:
         message = make_announcement(tool, args)
