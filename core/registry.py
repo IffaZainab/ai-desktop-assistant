@@ -20,9 +20,10 @@ def tool(description, args="", examples=(), triggers=(), patterns=()):
     args        : example arguments for the prompt, e.g. '{"duration": "10 minutes"}'
     examples    : [("what the user says", {args})] shown to the model
     triggers    : the safety check only lets the model pick this tool if the
-                  sentence contains one of these words
+                  sentence contains one of these words (empty = always allowed)
     patterns    : [(regex, lambda match: {args})] rule-based shortcuts that run
-                  BEFORE the model (fast and 100% reliable)
+                  BEFORE the model (fast and 100% reliable). If the lambda
+                  returns None, the shortcut is skipped.
     """
     def register(func):
         name = func.__name__
@@ -63,5 +64,7 @@ def match_pattern(user_text: str):
     for regex, name, make_args in PATTERNS:
         match = regex.match(text)
         if match:
-            return name, make_args(match)
+            args = make_args(match)
+            if args is not None:
+                return name, args
     return None
