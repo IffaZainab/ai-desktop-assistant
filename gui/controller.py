@@ -6,6 +6,8 @@ from PySide6.QtCore import QObject, QThread, QTimer, Signal
 from core.agent import execute, run_command
 from core.speech import is_speaking, make_spoken, speak, stop_speaking
 from core.voice import VoiceListener
+import winsound
+from core.plugins import reminders
 
 
 class Worker(QThread):
@@ -56,6 +58,11 @@ class AssistantController(QObject):
         self.speak_timer.setInterval(150)
         self.speak_timer.timeout.connect(self._check_speaking)
         self.speak_timer.start()
+
+        self.reminder_timer = QTimer(self)
+        self.reminder_timer.setInterval(1000)
+        self.reminder_timer.timeout.connect(self._check_reminders)
+        self.reminder_timer.start()
 
     # ----- start and stop -----
 
@@ -165,3 +172,10 @@ class AssistantController(QObject):
     def _set_state(self, state: str, text: str):
         self.state = state
         self.state_changed.emit(state, text)
+
+    def _check_reminders(self):
+        """Every second: speak whatever timer, alarm or reminder is due."""
+        for message in reminders.pop_due():
+            winsound.PlaySound("SystemAsterisk", winsound.SND_ALIAS | winsound.SND_ASYNC)
+            self.assistant_said.emit(message)
+            speak(message)    
