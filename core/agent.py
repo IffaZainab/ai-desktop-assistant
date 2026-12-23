@@ -314,7 +314,7 @@ WINDOW_ANNOUNCE = {
 
 
 def _parse_window_command(user_text: str):
-    """'close chrome' -> ('close', 'chrome'). 'minimize this app' -> ('minimize', 'app').
+    """'close chrome' -> ('close', 'chrome', False). 'close youtube tab' -> ('close', 'youtube', True).
     Returns None if the sentence is not a window command."""
     text = user_text.strip().rstrip(".!?").lower()
     text = re.sub(r"^(?:hey\s+)?(?:(?:can|could|will|would)\s+you\s+)?(?:please\s+)?", "", text)
@@ -326,7 +326,11 @@ def _parse_window_command(user_text: str):
     target = match.group(2).strip()
     target = re.sub(r"^(?:the|this|that|my)\s+(?=\S)", "", target)
     target = re.sub(r"\s+(?:app|application|window|program)$", "", target)
-    return action, target
+    # "youtube on chrome" -> "youtube";  "youtube tab" / "this tab" -> only the tab
+    target = re.sub(r"\s+(?:on|in|from)\s+(?:the\s+)?(?:google\s+)?(?:chrome|edge|firefox|brave|opera|browser)$", "", target)
+    tab_only = bool(re.search(r"(?:^|\s)tabs?$", target))
+    target = re.sub(r"(?:^|\s+)tabs?$", "", target).strip()
+    return action, target, tab_only
 
 ORDINALS = {
     "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
@@ -375,6 +379,7 @@ PENDING = {}
 TAB_ANSWER = re.compile(r"^(?:please\s+)?(?:(?:close\s+)?(?:only|just)\s+(?:this|that|it|the tab|(?:the\s+)?\w+\s+tab)|(?:close\s+)?(?:the\s+|this\s+|that\s+)?(?:\w+\s+)?tab|(?:close\s+)?(?:this|that|it)(?:\s+one)?|the\s+one|one)$")
 WHOLE_ANSWER = re.compile(r"^(?:please\s+)?(?:(?:close\s+)?(?:the\s+)?(?:whole|entire|full|all)(?:\s+(?:of\s+it|thing|browser|window|\w+))?|everything|both|(?:the\s+)?(?:browser|window))$")
 NO_ANSWER = re.compile(r"^(?:no|nope|cancel|never\s?mind|neither|don'?t|do not|leave it|forget it)$")
+WHOLE_WORDS = re.compile(r"\b(?:whole|entire|everything|full)\b")
 
 
 def _answer_pending(user_text: str):
@@ -387,13 +392,19 @@ def _answer_pending(user_text: str):
     text = re.sub(r"[^a-z' ]", "", user_text.lower()).strip()
     text = re.sub(r"\s+(?:please|thanks|thank you)$", "", text)
     browser, target = pending["browser"], pending["target"]
+    words = len(text.split())
     if NO_ANSWER.match(text):
         return "Left it open."
-    if re.search(r"\btabs?\b", text) and len(text.split()) <= 6 and not WHOLE_ANSWER.match(text):
-        choice = "tab" if TAB_ANSWER.match(text) else None
-    elif WHOLE_ANSWER.match(text) or text in (browser, f"the {browser}", f"whole {browser}"):
+    says_tab = (re.search(r"\btabs?\b", text)
+                and (words <= 4 or re.search(r"\b(?:close|only|just)\b", text))
+                and not re.search(r"\b(?:open|new|switch|go|all)\b", text))
+    if says_tab and not WHOLE_WORDS.search(text):
+        choice = "tab"
+    elif WHOLE_WORDS.search(text) and words <= 7:
         choice = "whole"
-    elif TAB_ANSWER.match(text) or text in (target, f"just {target}", f"only {target}", f"the {target}"):
+    elif WHOLE_ANSWER.match(text) or text in (browser, f"the {browser}", f"close {browser}", f"whole {browser}"):
+        choice = "whole"
+    elif TAB_ANSWER.match(text) or text in (target, f"just {target}", f"only {target}", f"the {target}", f"close {target}"):
         choice = "tab"
     else:
         choice = None
@@ -538,16 +549,25 @@ def run_command(user_text: str, on_announce=None) -> str:
     # Close / minimize / maximize / restore an app window (handled without the model)
     window_command = _parse_window_command(user_text)
     if window_command:
-        action, target = window_command
+        action, target, tab_only = window_command
         if action == "close":
-            tab = window_control.browser_tab_target(target)
+            tab = window_control.browser_tab_target(target, tab_only)
             if tab:
                 window, query = tab
                 browser = window_control._label(window)
-                site = {"youtube": "YouTube"}.get(query, query.title())
-                PENDING.update(hwnd=window["hwnd"], target=query, browser=browser)
-                reply = (f"{site} is open in {browser.title()}. "
-                         f"Close just that tab, or the whole {browser.title()} window?")
+                if tab_only or not query:            # "close youtube tab": clear, no question
+                    reply = window_control.close_tab(window["hwnd"], query)
+                    if reply.startswith("Closed"):
+                        file_tools.LAST_OPENED = ""
+                else:                                # "close youtube": ask first
+                    site = {"youtube": "YouTube"}.get(query, query.title())
+                    PENDING.update(hwnd=window["hwnd"], target=query, browser=browser)
+                    reply = (f"{site} is open in {browser.title()}. "
+                             f"Close just that tab, or the whole {browser.title()} window?")
+                _remember(user_text, reply)
+                return reply
+            if tab_only:
+                reply = "I couldn't find that tab. Please make sure the browser is open."
                 _remember(user_text, reply)
                 return reply
         if on_announce:
