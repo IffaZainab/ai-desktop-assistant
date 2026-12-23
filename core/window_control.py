@@ -1,9 +1,11 @@
-"""Window control: close, minimize, maximize or restore any open app window."""
+"""Window control: close, minimize, maximize or restore any open app window,
+and close just ONE tab of a browser window."""
 import ctypes
 import os
 import time
-import pyautogui
+
 import psutil
+import pyautogui
 import win32con
 import win32gui
 import win32process
@@ -27,6 +29,11 @@ ACTION_WORDS = {
     "maximize": "maximize", "maximise": "maximize", "fullscreen": "maximize",
     "restore": "restore", "show": "restore",
 }
+
+BROWSERS = {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi"}
+
+# Words that say nothing about WHICH app it is ("WPS Office" -> look for "wps")
+SKIP_WORDS = {"microsoft", "office", "google", "windows", "the", "app"}
 
 
 def _is_cloaked(hwnd) -> bool:
@@ -71,9 +78,13 @@ def list_windows() -> list:
     return found
 
 
+def _proc(window: dict) -> str:
+    return window["process"].lower().removesuffix(".exe")
+
+
 def _label(window: dict) -> str:
     """A short, speakable name for a window."""
-    process = window["process"].lower().removesuffix(".exe")
+    process = _proc(window)
     if process in ("", "applicationframehost"):
         return window["title"][:30]
     return process
@@ -82,11 +93,24 @@ def _label(window: dict) -> str:
 def _match(windows: list, query: str):
     """Process name is checked first (more reliable), then the window title."""
     for w in windows:
-        if query in w["process"].lower().removesuffix(".exe"):
+        if query in _proc(w):
             return w
     for w in windows:
         if query in w["title"].lower():
             return w
+    return None
+
+
+def _by_first_word(windows: list, name: str):
+    """'wps office' / 'wps word' -> the window whose PROCESS name contains 'wps'.
+    Only the first meaningful word is used, and only the process name is checked,
+    so a wrong app is never matched by accident."""
+    for word in name.split():
+        if len(word) >= 3 and word not in SKIP_WORDS:
+            for w in windows:
+                if word in _proc(w):
+                    return w
+            return None
     return None
 
 
@@ -99,13 +123,13 @@ def _target_window(app_name: str, action: str):
     if generic:
         remembered = tools.LAST_OPENED          # what the assistant opened last
         if remembered:
-            window = _match(windows, remembered)
+            window = _match(windows, remembered) or _by_first_word(windows, remembered)
             if window:
                 return window, windows, True
         if action == "close":                   # never guess when closing
             return None, windows, True
         return (windows[0] if windows else None), windows, True
-    return _match(windows, query), windows, False
+    return _match(windows, query) or _by_first_word(windows, query), windows, False
 
 
 def _bring_to_front(hwnd):
@@ -116,40 +140,81 @@ def _bring_to_front(hwnd):
     except Exception:
         pass
 
-BROWSERS = {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi"}
+
+# ---------- browser tabs ----------
+
+def _tab_items(hwnd):
+    """The tabs of a browser window (uses Windows UI Automation)."""
+    from pywinauto import Desktop
+    return Desktop(backend="uia").window(handle=hwnd).descendants(control_type="TabItem")
 
 
-def browser_tab_target(app_name: str):
-    """'close youtube' when YouTube is a tab in a browser -> (window, 'youtube').
-    Returns None for 'close chrome' (the whole browser) and for normal apps."""
-    window, _windows, generic = _target_window(str(app_name), "close")
-    if window is None:
-        return None
-    process = window["process"].lower().removesuffix(".exe")
-    if process not in BROWSERS:
-        return None
-    name = str(app_name).strip().lower()
-    query = tools.LAST_OPENED if generic else APP_ALIASES.get(name, name)
-    if not query or query in process or process in query:
-        return None
-    return window, query
-
-
-def close_tab(hwnd: int, query: str) -> str:
-    """Closes only the active tab of a browser window (Ctrl+W)."""
+def _has_tab(hwnd, query: str) -> bool:
     try:
-        title = win32gui.GetWindowText(hwnd).lower()
+        return any(query in item.window_text().lower() for item in _tab_items(hwnd))
     except Exception:
-        title = ""
-    if query not in title:
-        return f"The {query} tab isn't the active tab anymore, so I didn't close anything."
+        return False
+
+
+def _select_tab(hwnd, query: str) -> bool:
+    """Clicks the tab whose title contains `query`, so it becomes the active tab."""
+    try:
+        for item in _tab_items(hwnd):
+            if query in item.window_text().lower():
+                item.click_input()
+                time.sleep(0.5)
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def browser_tab_target(app_name: str, tab_only: bool = False):
+    """Finds the browser window to close a TAB in.
+
+    'close youtube'      -> (chrome window, 'youtube')   (the caller asks tab or window)
+    'close chrome'       -> None                          (that means the whole browser)
+    'close chrome tab'   -> (chrome window, '')           (active tab of that browser)
+    'close this tab'     -> (top-most browser window, '')
+    Anything else (normal apps, nothing found) -> None."""
+    name = str(app_name).strip().lower()
+    name = APP_ALIASES.get(name, name)
+    generic = name in GENERIC_WORDS
+    windows = list_windows()
+    browsers = [w for w in windows if _proc(w) in BROWSERS]
+    if tab_only and generic:
+        return (browsers[0], "") if browsers else None
+
+    window, _all, _generic = _target_window(name, "close")
+    query = tools.LAST_OPENED if generic else name
+    if window is not None:
+        process = _proc(window)
+        if process not in BROWSERS:
+            return None
+        if query and query not in process and process not in query:
+            return window, query                        # a website, e.g. "youtube"
+        return (window, "") if tab_only else None       # "close chrome tab" / "close chrome"
+    if query and not any(query in _proc(w) for w in windows):
+        for w in browsers:                              # maybe it is a background tab
+            if _has_tab(w["hwnd"], query):
+                return w, query
+    return None
+
+
+def close_tab(hwnd, query: str = "") -> str:
+    """Closes ONE tab (Ctrl+W). With a query, that tab is selected first."""
     _bring_to_front(hwnd)
     time.sleep(0.5)
     if ctypes.windll.user32.GetForegroundWindow() != hwnd:
         return "I couldn't bring the browser to the front, so I didn't close anything."
+    if query and query not in win32gui.GetWindowText(hwnd).lower():
+        if not _select_tab(hwnd, query) or query not in win32gui.GetWindowText(hwnd).lower():
+            return f"I couldn't find the {query} tab, so I didn't close anything."
     pyautogui.hotkey("ctrl", "w")
     return "Closed the tab."
 
+
+# ---------- the tool ----------
 
 def control_window(action: str, app_name: str = "") -> str:
     act = ACTION_WORDS.get(str(action).strip().lower().replace(" ", ""))
