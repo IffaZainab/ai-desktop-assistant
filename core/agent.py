@@ -16,8 +16,10 @@ from difflib import SequenceMatcher
 import inspect
 from pathlib import Path
 from core import database
+import time
+from core import config, multistep
 
-MODEL = "qwen2.5:1.5b-instruct"
+MODEL = config.LLM_MODEL
 
 # old conversation history
 HISTORY = database.load_recent_messages(8)   # chat memory survives restarts
@@ -169,8 +171,8 @@ def decide(user_text: str) -> dict:
                 {"role": "user", "content": user_text},
             ],
             format="json",
-            options={"temperature": 0},
-            keep_alive="10m",
+            options={"temperature": 0, "num_ctx": config.LLM_CONTEXT},
+            keep_alive=config.LLM_KEEP_ALIVE,
         )
     except Exception as e:
         return {"error": f"Could not reach Ollama. Is it running? ({e})"}
@@ -440,8 +442,8 @@ def chat_reply(user_text: str) -> str:
         response = ollama.chat(
             model=MODEL,
             messages=messages,
-            options={"temperature": 0.7},
-            keep_alive="10m",
+            options={"temperature": 0.7, "num_ctx": config.LLM_CONTEXT},
+            keep_alive=config.LLM_KEEP_ALIVE,
         )
         return response["message"]["content"].strip()
     except Exception as e:
@@ -526,12 +528,43 @@ def execute(tool: str, args: dict) -> str:
         LAST_ACTION.update(tool=tool, args=args)
     return reply
 
+def warm_up():
+    """Loads the model into memory so the first command is not slow."""
+    try:
+        ollama.chat(model=MODEL, messages=[{"role": "user", "content": "hi"}],
+                    options={"num_predict": 1, "num_ctx": config.LLM_CONTEXT},
+                    keep_alive=config.LLM_KEEP_ALIVE)
+    except Exception:
+        pass
+
+
+def _failed(reply: str) -> bool:
+    return reply.startswith(("I can't", "I couldn't", "Could not", "I'm not sure", "I don't know", "Tool '"))
+
+
+def _run_steps(steps: list, on_announce=None) -> str:
+    """Runs 'open chrome and search for dsa notes' one step after the other."""
+    replies = []
+    for i, step in enumerate(steps):
+        step = multistep.contextualize(step, file_tools.LAST_OPENED, bool(file_tools.LAST_RESULTS))
+        reply = run_command(step, on_announce=on_announce)
+        replies.append(reply)
+        if i == len(steps) - 1:
+            break
+        if reply.rstrip().endswith("?") or _failed(reply):      # a question or a failure: stop here
+            replies.append("I stopped there, so I skipped the rest.")
+            break
+        time.sleep(1.5 if reply.startswith(("Opened", "Playing", "Searching", "Showing")) else 0.3)
+    return " ".join(replies)
 
 def run_command(user_text: str, on_announce=None) -> str:
     answer = _answer_pending(user_text)
     if answer is not None:
         _remember(user_text, answer)
         return answer
+    steps = multistep.split_steps(user_text)       # "open chrome and ..." -> separate commands
+    if steps:
+        return _run_steps(steps, on_announce)
     number = pick_from_list(user_text)
     if number is not None:
         if on_announce:
