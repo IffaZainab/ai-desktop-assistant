@@ -11,4 +11,6 @@ from core.plugins import notes  # noqa: F401
 from core.plugins import converter  # noqa: F401
 from core.plugins import media  # noqa: F401
 from core.plugins import news  # noqa: F401
+from core.plugins import autostart  # noqa: F401
+from core.plugins import briefing  # noqa: F401
 from core.plugins import websearch  # noqa: F401
