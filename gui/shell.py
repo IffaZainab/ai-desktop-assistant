@@ -7,6 +7,7 @@ from core import config
 from gui.controller import AssistantController
 from gui.main_window import MainWindow
 from gui.overlay import OverlayWindow
+from gui.hotkey import HotkeyListener
 
 
 def make_icon() -> QIcon:
@@ -65,7 +66,11 @@ class AppShell:
             self.tray.setToolTip(f"{config.ASSISTANT_NAME} - AI Desktop Assistant")
             self.tray.activated.connect(self._on_tray)
             self.tray.show()
-
+        self.hotkey = HotkeyListener(config.HOTKEY)
+        self.hotkey.pressed.connect(c.toggle_listening)
+        self.hotkey.error.connect(lambda text: self.overlay.set_reply(text, autohide=True))
+        self.hotkey.start()
+        app.aboutToQuit.connect(lambda: (self.hotkey.stop(), self.hotkey.wait(1000)))
         app.aboutToQuit.connect(c.stop)
         c.start()
 
