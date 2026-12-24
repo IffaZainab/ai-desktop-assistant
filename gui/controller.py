@@ -8,6 +8,9 @@ from core.speech import is_speaking, make_spoken, speak, stop_speaking
 from core.voice import VoiceListener
 import winsound
 from core.plugins import reminders
+from core import config
+from core.plugins import briefing
+from core.proactive import Monitor
 
 
 class Worker(QThread):
@@ -63,6 +66,14 @@ class AssistantController(QObject):
         self.reminder_timer.setInterval(1000)
         self.reminder_timer.timeout.connect(self._check_reminders)
         self.reminder_timer.start()
+
+        self.monitor = Monitor()
+        self.alert_timer = QTimer(self)
+        self.alert_timer.setInterval(30000)
+        self.alert_timer.timeout.connect(self._check_alerts)
+        self.alert_timer.start()
+        if config.AUTO_BRIEFING:
+            QTimer.singleShot(15000, self._auto_briefing)        
 
     # ----- start and stop -----
 
@@ -179,3 +190,20 @@ class AssistantController(QObject):
             winsound.PlaySound("SystemAsterisk", winsound.SND_ALIAS | winsound.SND_ASYNC)
             self.assistant_said.emit(message)
             speak(message)    
+
+    def _check_alerts(self):
+        """Battery warnings (only when nothing else is happening)."""
+        if self.busy or is_speaking() or self.listener._mode == "record":
+            return
+        for message in self.monitor.check():
+            self.assistant_said.emit(message)
+            speak(message)
+
+    def _auto_briefing(self):
+        """Once a day, a short briefing when the app starts."""
+        if briefing.done_today():
+            return
+        if self.busy:                                  # try again a bit later
+            QTimer.singleShot(30000, self._auto_briefing)
+            return
+        self._run(lambda announce: execute("daily_briefing", {}), "Preparing your briefing...")            
