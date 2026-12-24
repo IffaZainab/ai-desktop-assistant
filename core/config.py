@@ -10,3 +10,7 @@ SESSION_TIMEOUT = 0    # seconds of silence before Nova goes back to "Hey Nova" 
 
 
 WHISPER_MODEL = "small.en"    # use "base.en" if the laptop becomes too slow
+
+LLM_MODEL = "qwen2.5:3b-instruct"   # "qwen2.5:1.5b-instruct" if laptop becomes slow
+LLM_CONTEXT = 4096
+LLM_KEEP_ALIVE = "30m"
