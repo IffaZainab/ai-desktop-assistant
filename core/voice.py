@@ -12,7 +12,7 @@ from faster_whisper import WhisperModel
 from PySide6.QtCore import QThread, Signal
 
 from core import config
-from core.speech import is_speaking, speak, spoken_words, stop_speaking
+from core.speech import is_speaking, looks_like_echo, speak, spoken_words, stop_speaking
 
 SAMPLE_RATE = 16000
 BLOCK = 1600                  # 0.1 second of audio per read
@@ -29,8 +29,8 @@ EXIT_PATTERN = re.compile(
 )
 FAREWELL = "Okay, goodbye."
 WAKE_THRESHOLD = 0.5            # normal
-WAKE_THRESHOLD_SPEAKING = 0.7   # jab wo bol raha ho (echo se bachne ke liye)
-WAKE_CHUNK = 1280               # openWakeWord 80 ms ke chunks leta hai
+WAKE_THRESHOLD_SPEAKING = 0.35  
+WAKE_CHUNK = 1280               
 
 # ---------- speech to text (Whisper) ----------
 
@@ -208,6 +208,7 @@ class VoiceListener(QThread):
         self._detector = None           # listens for "Hey mycroft"
         self._interrupter = None        # listens for stop words while mycroft talks
         self._wake_buf = np.zeros(0, dtype=np.int16)
+        self._stop_hits = 0
        
 
     # ----- called from the window (GUI thread) -----
@@ -292,7 +293,7 @@ class VoiceListener(QThread):
         # 1) mycroft is talking: the microphone stays on, but only for stop words
         if is_speaking() and self._mode != "record":
             self._was_speaking = True
-            self._quiet_until = now + 0.8
+            self._quiet_until = now + 1.2
             self._manual = False
             if self._wake_hit(block, WAKE_THRESHOLD_SPEAKING) or self._heard_stop(block):
                 self._interrupted()
@@ -355,7 +356,7 @@ class VoiceListener(QThread):
         if timeout and now - self._last_activity > timeout:
             self._end_session("I'll go quiet now.")
             return
-        if rms > self._speech_threshold(3.5, 0.015):
+        if rms > self._speech_threshold(3.5, 0.02):
             self._onset += 1
         else:
             self._onset = 0
@@ -381,17 +382,21 @@ class VoiceListener(QThread):
         return hit
 
     def _heard_stop(self, block) -> bool:
-        """Sirf final result aur high confidence wala 'stop' count hota hai."""
+        """'stop' counts when it is heard in two blocks in a row (about 0.2 seconds)."""
         rec = self._interrupter
-        if rec is None or "stop" in spoken_words():
+        if rec is None or "stop" in spoken_words():      # never react to her own voice
             return False
-        if not rec.AcceptWaveform(block.tobytes()):
-            return False
-        words = json.loads(rec.Result()).get("result", [])
-        return any(w.get("word") == "stop" and w.get("conf", 0) >= 0.9 for w in words)
+        if rec.AcceptWaveform(block.tobytes()):
+            text = json.loads(rec.Result()).get("text", "").strip()
+            self._stop_hits = 0
+            return text == "stop"
+        partial = json.loads(rec.PartialResult()).get("partial", "").strip()
+        self._stop_hits = self._stop_hits + 1 if partial == "stop" else 0
+        return self._stop_hits >= 2
 
     def _reset_detectors(self):
         self._wake_buf = np.zeros(0, dtype=np.int16)
+        self._stop_hits = 0
         if self._detector is not None:
             self._detector.reset()
         if self._interrupter is not None:
@@ -465,6 +470,8 @@ class VoiceListener(QThread):
             self.error.emit(f"Speech recognition failed: {e}")
             text = ""
         self._after_command()
+        if text and looks_like_echo(text):       # it was only her own voice coming back
+            text = ""        
         if text and EXIT_PATTERN.match(_normalize(text)):
             self._end_session(FAREWELL)
         elif text:

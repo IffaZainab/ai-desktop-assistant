@@ -181,6 +181,8 @@ SETTINGS_PAGES = {
     # network
     "wifi": "ms-settings:network-wifi",
     "wi fi": "ms-settings:network-wifi",
+    "settings": "ms-settings:",
+    "windows settings": "ms-settings:",
     "network": "ms-settings:network-status",
     "ethernet": "ms-settings:network-ethernet",
     "vpn": "ms-settings:network-vpn",
@@ -256,6 +258,8 @@ def open_settings(page: str) -> str:
     if key is None:
         return f"I don't know a settings page called '{page}'."
     os.startfile(SETTINGS_PAGES[key]) 
+    if key in ("settings", "windows settings"):
+        return "Opened Windows Settings."
     return f"Opened {key} settings."
 
 

@@ -1,5 +1,29 @@
 import sys
+sys.coinit_flags = 2   # COM mode STA: must be set BEFORE pywinauto / comtypes / Qt are imported
 import threading
+
+import os
+import traceback
+from pathlib import Path
+
+# A windowed .exe has no console, so these are None and some libraries crash on that
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w")
+
+# Every crash is written to a file, because there is no console to read it from
+ERROR_LOG = Path.home() / ".ai_assistant" / "error.log"
+
+
+def _log_error(exc_type, exc, tb):
+    ERROR_LOG.parent.mkdir(parents=True, exist_ok=True)
+    with open(ERROR_LOG, "a", encoding="utf-8") as f:
+        f.write("".join(traceback.format_exception(exc_type, exc, tb)) + "\n")
+
+
+sys.excepthook = _log_error
+threading.excepthook = lambda a: _log_error(a.exc_type, a.exc_value, a.exc_traceback)
 
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication

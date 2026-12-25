@@ -58,9 +58,13 @@ def triggers_for(tool_name: str):
     return META.get(tool_name, {}).get("triggers") or None
 
 
+_POLITE = re.compile(r"^(?:hey[\s,]+)?(?:(?:can|could|will|would)\s+you\s+)?(?:please\s+)?", re.IGNORECASE)
+
+
 def match_pattern(user_text: str):
     """Returns (tool, args) if a rule-based shortcut fits the sentence, else None."""
     text = user_text.replace("\u2019", "'").strip().rstrip(".!?, ")
+    text = _POLITE.sub("", text)                 # "can you set a timer..." -> "set a timer..."
     for regex, name, make_args in PATTERNS:
         match = regex.match(text)
         if match:

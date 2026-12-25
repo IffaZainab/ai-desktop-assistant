@@ -15,6 +15,8 @@ APP_NAME = "MycroftAssistant"
 
 def _command() -> str:
     """pythonw.exe starts the app without a black console window."""
+    if getattr(sys, "frozen", False):            # running as Mycroft.exe
+        return f'"{sys.executable}"'
     python = Path(sys.executable)
     pythonw = python.with_name("pythonw.exe")
     exe = pythonw if pythonw.exists() else python

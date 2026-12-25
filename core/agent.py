@@ -212,7 +212,11 @@ NAME_ARGUMENT = {
     "open_folder": "query",
     "search_files": "query",
     "search_folders": "query",
-    "whatsapp_open_chat": "contact",    
+    "whatsapp_open_chat": "contact",
+    "search_site": "query",
+    "search_web": "query",
+    "play_media": "query",
+    "web_answer": "query",    
 }
 
 

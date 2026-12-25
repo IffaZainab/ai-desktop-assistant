@@ -4,6 +4,9 @@ import re
 import threading
 from pathlib import Path
 
+import time
+from collections import deque
+
 import pythoncom
 import win32com.client
 
@@ -12,6 +15,7 @@ _pending = 0                 # sentences waiting or being spoken
 _generation = 0              # stop_speaking() increases this; older sentences are dropped
 _recent = []                 # text spoken since the queue was last empty
 _lock = threading.Lock()
+_history = deque(maxlen=8)   # (time, words) of what was said recently
 
 
 def _worker():
@@ -56,6 +60,7 @@ def speak(text: str):
     with _lock:
         _pending += 1                  # counted immediately
         _recent.append(text)
+        _history.append((time.time(), set(re.findall(r"[a-z']+", text.lower()))))
         gen = _generation
     _queue.put((gen, text))
 
@@ -83,3 +88,16 @@ def make_spoken(result: str) -> str:
     if len(lines) > 3:
         return lines[0]
     return text[:400]
+
+def looks_like_echo(text: str, window: float = 40.0) -> bool:
+    """True if a short sentence only repeats what the assistant itself said just now."""
+    words = re.findall(r"[a-z']+", text.lower())
+    if not words or len(words) > 12:
+        return False
+    now = time.time()
+    said = set()
+    with _lock:
+        for stamp, spoken in _history:
+            if now - stamp < window:
+                said |= spoken
+    return sum(1 for w in words if w in said) / len(words) >= 0.8

@@ -16,6 +16,6 @@ LLM_CONTEXT = 4096
 LLM_KEEP_ALIVE = "30m"
 
 HOTKEY = "ctrl+alt+space"   # kisi bhi app mein dabayein to sunna shuru/band
-AUTO_BRIEFING = True        # briefing everyday on first start
+AUTO_BRIEFING = False        # briefing everyday on first start
 BATTERY_LOW = 20
 BATTERY_CRITICAL = 10
